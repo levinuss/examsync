@@ -1,0 +1,118 @@
+import Fastify from 'fastify';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import staticFiles from '@fastify/static';
+import { randomBytes, createHash } from 'node:crypto';
+import { z, ZodError } from 'zod';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createExamSchema, versionSchema } from '../domain/exam.js';
+import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
+import { prepareExport, ExportError } from './export.js';
+import { attachCollaboration } from './collaboration.js';
+import { WorkbookStore, MissingExam, InvalidPosition } from '../storage/workbook.js';
+export const hashCapability = (value: string) => createHash('sha256').update(value).digest('hex');
+const secret = () => randomBytes(32).toString('base64url');
+const params = z.object({ id: z.string().uuid() });
+export async function createApp(store: WorkbookStore, options: { staticRoot?: string; origin?: string; mediaRoot?:string } = {}) {
+  const app = Fastify({ bodyLimit: 16 * 1024, logger: false });
+  await app.register(rateLimit, { global: false });
+  await app.register(multipart,{limits:{files:1,fields:0,parts:1,fileSize:MAX_IMAGE_BYTES}});
+  const media=new PrivateMedia(options.mediaRoot??resolve(process.env.PRIVATE_MEDIA_PATH??'data/media'));
+  const collaboration=attachCollaboration(app,store,options.origin);
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    if (request.headers.origin && options.origin && request.headers.origin !== options.origin) {
+      return reply.code(403).send({ message: 'Diese Herkunft ist nicht erlaubt.' });
+    }
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ZodError) return reply.code(400).send({ message: 'Bitte die Eingaben prüfen.', issues: error.issues.map(i => ({ path: i.path, message: i.message })) });
+    if (error instanceof MissingExam) return reply.code(404).send({ message: 'Der Link ist ungültig oder nicht mehr gültig.' });
+    if(error instanceof InvalidImage)return reply.code(400).send({message:error.message});
+    if (error instanceof InvalidPosition) return reply.code(400).send({ message: error.message||'Diese Fragenposition gehört nicht zur Klausur.' });
+    const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
+    return reply.code(status).send({ message: status === 413 ? 'Ein Bild darf höchstens 8 MB groß sein.' : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
+  });
+  function access(header: string | undefined): string {
+    if (!header || !/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw new MissingExam();
+    return hashCapability(header.slice(7));
+  }
+  app.get('/api/health', async () => ({ status: 'ok' }));
+  app.post('/api/exams', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const input = createExamSchema.parse(request.body);
+    const edit = secret();
+    const exam = await store.create(input, hashCapability(edit));
+    return reply.code(201).send({ exam, editPath: `/exam/${exam.id}#${edit}` });
+  });
+  app.get('/api/exams/:id', async request => store.get(params.parse(request.params).id, access(request.headers.authorization)));
+  app.post('/api/exams/:id/positions', async (request, reply) => {
+    const { id } = params.parse(request.params);
+    const hash = access(request.headers.authorization);
+    const { version, number } = z.object({ version: versionSchema, number: z.number().int().positive() }).strict().parse(request.body);
+    const result = await store.openPosition(id, hash, version, number);
+    if(result.created) {await collaboration.initialize(id,hash);collaboration.notify(id);}
+    return reply.code(result.created ? 201 : 200).send(result);
+  });
+  app.post('/api/exams/:id/questions/:questionId/answers', async (request,reply) => {
+    const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params);
+    const {revision,operation}=z.object({revision:z.number().int().nonnegative(),operation:z.discriminatedUnion('kind',[
+      z.object({kind:z.literal('correct'),answerId:z.string().uuid().nullable()}).strict(),
+      z.object({kind:z.literal('add')}).strict(),z.object({kind:z.literal('remove'),answerId:z.string().uuid()}).strict(),
+    ])}).strict().parse(request.body);
+    const hash=access(request.headers.authorization);
+    const result=await store.changeAnswers(id,hash,questionId,revision,operation);
+    if(result.status==='conflict') return reply.code(409).send({message:'Die Antworten wurden inzwischen geändert. Bitte die aktuelle Auswahl prüfen und erneut wählen.',current:result.current});
+    await collaboration.initialize(id,hash);
+    collaboration.notify(id);
+    return result.value;
+  });
+  app.post('/api/exams/:id/questions/:questionId/images',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+    const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params),hash=access(request.headers.authorization);
+    const metadata=await store.get(id,hash);
+    if(!metadata.questions.some(q=>q.id===questionId))throw new MissingExam();
+    const file=await request.file();if(!file)throw new InvalidImage('Bitte ein Bild auswählen.');
+    const stored=await media.write(await file.toBuffer());
+    try {const image=await store.addImage(id,hash,questionId,stored);collaboration.notify(id);return reply.code(201).send(image);}
+    catch(error){await media.discard(stored.storageKey);throw error;}
+  });
+  app.get('/api/exams/:id/images/:imageId',async(request,reply)=>{
+    const {id,imageId}=z.object({id:z.string().uuid(),imageId:z.string().uuid()}).parse(request.params);
+    const image=await store.image(id,access(request.headers.authorization),imageId);
+    return reply.type(image.mimeType).send(await media.read(image.storageKey));
+  });
+  app.delete('/api/exams/:id/images/:imageId',async(request,reply)=>{
+    const {id,imageId}=z.object({id:z.string().uuid(),imageId:z.string().uuid()}).parse(request.params);
+    await store.removeImage(id,access(request.headers.authorization),imageId);collaboration.notify(id);return reply.code(204).send();
+  });
+  app.post('/api/exams/:id/questions/:questionId/case',async(request,reply)=>{
+    const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params),hash=access(request.headers.authorization);
+    const {revision,operation}=z.object({revision:z.number().int().nonnegative(),operation:z.discriminatedUnion('kind',[
+      z.object({kind:z.literal('new'),name:z.string().trim().min(1).max(120)}).strict(),z.object({kind:z.literal('attach'),caseId:z.string().uuid()}).strict(),z.object({kind:z.literal('detach')}).strict(),
+    ])}).strict().parse(request.body);
+    const result=await store.assignCase(id,hash,questionId,revision,operation);
+    if(result.status==='conflict')return reply.code(409).send({message:'Die Frage wurde inzwischen geändert. Bitte erneut auswählen.'});
+    await collaboration.initialize(id,hash);collaboration.notify(id);return result;
+  });
+  app.post('/api/exams/:id/export', async (request,reply) => {
+    const {id}=params.parse(request.params),hash=access(request.headers.authorization);
+    const {version}=z.object({version:versionSchema.optional()}).strict().parse(request.body);
+    await store.get(id,hash);
+    await collaboration.persistExam(id);
+    try {return await prepareExport(store,id,hash,version,media);}
+    catch(error) {
+      if(error instanceof MissingExam)throw error;
+      return reply.code(422).send({message:error instanceof ExportError ? error.message : error instanceof ZodError ? 'Export nicht möglich: Ein Text überschreitet die OMC-Feldgrenze oder eine Referenz ist ungültig.' : 'Export nicht möglich. Bitte Inhalt und ausgewählte Version prüfen.'});
+    }
+  });
+  if (options.staticRoot && existsSync(resolve(options.staticRoot, 'index.html'))) {
+    await app.register(staticFiles, { root: resolve(options.staticRoot), wildcard: false });
+    app.setNotFoundHandler(async (request, reply) => {
+      if (request.method === 'GET' && /^\/exam\/[a-f0-9-]{36}$/.test(request.url)) return reply.sendFile('index.html');
+      return reply.code(404).send({ message: 'Diese Seite wurde nicht gefunden.' });
+    });
+  }
+  return app;
+}

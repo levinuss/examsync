@@ -1,0 +1,69 @@
+{
+  "id": 1,
+  "name": "Pharmakologie – Testarchiv",
+  "description": "<p>Kompatibilitätsprüfung</p>",
+  "exam_at": null,
+  "omcarchive": {
+    "schemaVersion": 1
+  },
+  "cases": [
+    {
+      "id": 1,
+      "text": "<p>Gemeinsame Fallvignette</p>"
+    }
+  ],
+  "questions": [
+    {
+      "id": 1,
+      "text": "<p>Welche Antwort ist <strong>nicht</strong> richtig? Na<sup>+</sup></p>",
+      "hint": null,
+      "comment": "<p>Erklärung mit ä, ß und μg.</p>",
+      "type": "mc",
+      "correct_answer_id": 2,
+      "is_invalid": false,
+      "needs_review": true,
+      "case_id": 1,
+      "answers": [
+        {
+          "id": 1,
+          "question_id": 1,
+          "text": "<p>Antwort A</p>",
+          "hint": null
+        },
+        {
+          "id": 2,
+          "question_id": 1,
+          "text": "<p>Antwort B</p>",
+          "hint": "<p>Rückmeldung</p>"
+        }
+      ],
+      "images": [
+        {
+          "id": 1,
+          "question_id": 1,
+          "base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "text": "<p>Was bedeutet H<sub>2</sub>O?</p>",
+      "hint": null,
+      "comment": "<p>Ein Wassermolekül besteht aus zwei Wasserstoffatomen und einem Sauerstoffatom.</p>",
+      "type": "card",
+      "correct_answer_id": null,
+      "is_invalid": true,
+      "needs_review": false,
+      "case_id": null,
+      "answers": [
+        {
+          "id": 3,
+          "question_id": 2,
+          "text": "<p>Wasser</p>",
+          "hint": null
+        }
+      ],
+      "images": []
+    }
+  ]
+}

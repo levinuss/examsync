@@ -1,0 +1,64 @@
+import { beforeEach, afterEach, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import * as Y from 'yjs';
+import { openSqlite, migrate } from '../src/storage/database.js';
+import { WorkbookStore } from '../src/storage/workbook.js';
+import { createApp } from '../src/server/app.js';
+import { fragmentName } from '../src/domain/exam.js';
+let db:ReturnType<typeof openSqlite>,store:WorkbookStore,app:Awaited<ReturnType<typeof createApp>>,root:string;
+beforeEach(async()=>{root=mkdtempSync(join(tmpdir(),'examsync-media-'));db=openSqlite(':memory:');await migrate(db);store=new WorkbookStore(db);app=await createApp(store,{mediaRoot:root});});
+afterEach(async()=>{await app.close();await db.close();rmSync(root,{recursive:true,force:true});});
+async function exam(){const created=(await app.inject({method:'POST',url:'/api/exams',payload:{name:'Klausur',questionCount:3,versions:['A','B']}})).json();const headers={authorization:`Bearer ${created.editPath.split('#')[1]}`};const questionId=(await app.inject({method:'POST',url:`/api/exams/${created.exam.id}/positions`,headers,payload:{version:'A',number:1}})).json().questionId;return {id:created.exam.id as string,headers,questionId:questionId as string};}
+async function metadata(e:Awaited<ReturnType<typeof exam>>){return (await app.inject({url:`/api/exams/${e.id}`,headers:e.headers})).json();}
+function multipart(bytes:Buffer,mime='image/png'){const boundary='examsync-file-boundary';return {headers:{'content-type':`multipart/form-data; boundary=${boundary}`},payload:Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="image.png"\r\nContent-Type: ${mime}\r\n\r\n`),bytes,Buffer.from(`\r\n--${boundary}--\r\n`)])};}
+async function upload(e:Awaited<ReturnType<typeof exam>>,bytes:Buffer,mime?:string){const form=multipart(bytes,mime);return app.inject({method:'POST',url:`/api/exams/${e.id}/questions/${e.questionId}/images`,headers:{...e.headers,...form.headers},payload:form.payload});}
+it('validates raster content, protects image access, embeds bytes, and excludes blank questions',async()=>{
+ const e=await exam(),other=await exam();
+ const png=await sharp({create:{width:4,height:3,channels:3,background:'#345678'}}).png().toBuffer();
+ const uploaded=await upload(e,png,'application/octet-stream');expect(uploaded.statusCode).toBe(201);
+ const imageId=uploaded.json().id,url=`/api/exams/${e.id}/images/${imageId}`;
+ expect((await app.inject({url})).statusCode).toBe(404);
+ expect((await app.inject({url,headers:other.headers})).statusCode).toBe(404);
+ expect((await app.inject({url:`/api/exams/${other.id}/images/${imageId}`,headers:other.headers})).statusCode).toBe(404);
+ const served=await app.inject({url,headers:e.headers});expect(served.statusCode).toBe(200);expect(served.headers['content-type']).toContain('image/png');expect(served.headers['cache-control']).toBe('no-store');expect((await sharp(served.rawPayload).metadata()).width).toBe(4);
+ const meta=await metadata(e);expect(meta.questions[0].images[0]).not.toHaveProperty('storageKey');
+ await app.inject({method:'POST',url:`/api/exams/${e.id}/positions`,headers:e.headers,payload:{version:'A',number:2}});
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A'}});
+ expect(exported.statusCode).toBe(200);expect(exported.json().excludedEmpty).toBe(1);expect(exported.json().archive.questions).toHaveLength(1);
+ expect(Buffer.from(exported.json().archive.questions[0].images[0].base64.split(',')[1],'base64')).toEqual(served.rawPayload);
+ expect((await app.inject({url:`/data/media/${readdirSync(root)[0]}`})).statusCode).toBe(404);
+ expect((await app.inject({method:'DELETE',url,headers:e.headers})).statusCode).toBe(204);
+ expect((await app.inject({url,headers:e.headers})).statusCode).toBe(404);
+ const empty=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}});expect(empty.statusCode).toBe(422);expect(empty.json().message).toContain('keine Fragen mit Inhalt');
+});
+it('rejects disguised SVG, corrupted files and oversized uploads without storing them',async()=>{
+ const e=await exam();
+ for(const bytes of [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),Buffer.from('not an image'),Buffer.from([137,80,78,71,13,10,26,10])])expect((await upload(e,bytes)).statusCode).toBe(400);
+ expect((await upload(e,Buffer.alloc(8*1024*1024+1))).statusCode).toBe(413);
+ expect(readdirSync(root)).toEqual([]);
+});
+it('caps concurrent image uploads and removes files whose metadata insertion fails',async()=>{
+ const e=await exam(),png=await sharp({create:{width:1,height:1,channels:3,background:'#112233'}}).png().toBuffer();
+ const responses=await Promise.all(Array.from({length:9},()=>upload(e,png)));
+ expect(responses.filter(r=>r.statusCode===201)).toHaveLength(8);expect(responses.filter(r=>r.statusCode===400)).toHaveLength(1);
+ expect(readdirSync(root)).toHaveLength(8);expect((await metadata(e)).questions[0].images).toHaveLength(8);
+});
+it('shares a case across questions, rejects stale and cross-exam associations, and exports valid references',async()=>{
+ const e=await exam(),other=await exam();
+ const second=(await app.inject({method:'POST',url:`/api/exams/${e.id}/positions`,headers:e.headers,payload:{version:'A',number:2}})).json().questionId;
+ const change=(questionId:string,revision:number,operation:unknown)=>app.inject({method:'POST',url:`/api/exams/${e.id}/questions/${questionId}/case`,headers:e.headers,payload:{revision,operation}});
+ const created=await change(e.questionId,0,{kind:'new',name:'Fall 1'});expect(created.statusCode).toBe(200);const caseId=created.json().caseId;
+ expect((await change(second,0,{kind:'attach',caseId})).statusCode).toBe(200);
+ expect((await change(e.questionId,0,{kind:'detach'})).statusCode).toBe(409);
+ expect((await app.inject({method:'POST',url:`/api/exams/${other.id}/questions/${other.questionId}/case`,headers:other.headers,payload:{revision:0,operation:{kind:'attach',caseId}}})).statusCode).toBe(404);
+ const meta=await metadata(e),doc=new Y.Doc();Y.applyUpdate(doc,await store.loadDocument(e.id,meta.generation));
+ for(const [entity,id,value] of [['case',caseId,'Gemeinsame Fallbeschreibung'],['question',e.questionId,'Erste Frage'],['question',second,'Zweite Frage']] as const){const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();t.insert(0,value);p.insert(0,[t]);doc.getXmlFragment(fragmentName(entity,id,'text')).insert(0,[p]);}
+ await store.saveDocument(e.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
+ const exported=(await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A'}})).json();
+ expect(exported.archive.cases).toHaveLength(1);expect(exported.archive.cases[0].text).toContain('Gemeinsame Fallbeschreibung');expect(exported.archive.questions.every((q:{case_id:number})=>q.case_id===exported.archive.cases[0].id)).toBe(true);
+ expect((await change(second,1,{kind:'detach'})).statusCode).toBe(200);
+ const after=await metadata(e);expect(after.cases).toHaveLength(1);expect(after.questions.find((q:{id:string})=>q.id===second).caseId).toBeNull();
+});

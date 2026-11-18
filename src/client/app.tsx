@@ -1,0 +1,109 @@
+import React, { useState, useCallback, useEffect, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router';
+import { MantineProvider, Button, TextInput, NumberInput, Radio, Checkbox, Group, Stack, Alert, Modal, Select, Badge, Drawer, Progress, SegmentedControl, Accordion, Skeleton, createTheme } from '@mantine/core';
+import { BookOpen, ArrowRight, Share2, HelpCircle, Check, ChevronLeft, ChevronRight, ArrowUpRight, List, Download, Link2, FileCheck2, Users, CircleDashed } from 'lucide-react';
+import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
+import '@mantine/core/styles.css';
+import './styles.css';
+import { readLocal, saveLocal, remember, recentExams } from './local.js';
+import type { ExamRecord } from '../storage/contract.js';
+import type { CaseRecord, QuestionRecord, PlacementRecord } from '../storage/workbook.js';
+import type { Version } from '../omc/archive.js';
+import { progressLabels, type QuestionProgress } from './progress.js';
+const QuestionEditor=React.lazy(()=>import('./question-editor.js').then(module=>({default:module.QuestionEditor})));
+
+async function api<T>(path: string, token?: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message ?? 'Die Anfrage ist fehlgeschlagen.');
+  return data as T;
+}
+function Brand(){return <Link className="brand" to="/" aria-label="ExamSync – Startseite"><span className="brand-mark"><BookOpen size={21} strokeWidth={1.7}/></span><span>examsync<span className="brand-period">.</span></span></Link>;}
+function Help({opened,onClose}:{opened:boolean;onClose:()=>void}) {
+  const topics=[
+    ['Gemeinsam starten','Eine Person legt die Klausur an und teilt den Bearbeitungslink. Alle öffnen denselben Link – ohne Konto und ohne Namenseingabe. Bewahre ihn auf: Ohne den Link lässt sich die Klausur nicht wiederfinden.'],
+    ['Versionen und Fragennummern','Wähle die Version auf deinem Klausurbogen und dann die ursprüngliche Fragennummer. Alle, die dieselbe Position öffnen, schreiben an derselben Frage. Version B ist eine Klausurversion; Antwort B ist eine Antwortmöglichkeit.'],
+    ['Leer, begonnen oder vollständig?','Leer bedeutet: Es wurde noch kein Inhalt eingetragen. Begonnen bedeutet: Es gibt bereits Inhalt. Vollständig bedeutet: Fragentext, mindestens zwei ausgefüllte Antworten und eine ausgewählte richtige Antwort sind vorhanden. Das ist eine Orientierung zum Arbeitsstand und keine Prüfung der fachlichen Richtigkeit.'],
+    ['Antworten, Hinweise und Erklärungen','Markiere bei einer Multiple-Choice-Frage genau eine richtige Antwort. Wenn ihr noch unsicher seid, lasst die Auswahl frei. Der Fragenhinweis hilft beim Lösen. Die Erklärung beschreibt die Lösung; Ein Antworthinweis erläutert eine einzelne Antwort. Alle drei Angaben sind optional.'],
+    ['Speichern und zusammenarbeiten','Texte werden automatisch gespeichert und mit anderen geteilt. „Gespeichert“ erscheint nach der Bestätigung durch den Server. Bei einer kurzen Unterbrechung kannst du weiter schreiben. Lokale Entwürfe helfen beim Wiederherstellen; beachte dazu die Hinweise im Speicherstatus. Rückgängig betrifft deine eigenen Textänderungen.'],
+    ['Den Link weitergeben','Es gibt einen gemeinsamen Bearbeitungslink. Wer ihn hat, kann Inhalte ändern und exportieren. Klausuren können nicht gelöscht werden. Teile den Link nur mit Personen, die mitarbeiten sollen.'],
+    ['Für OpenMultipleChoice exportieren','Der Export lädt eine .omcarchive.json-Datei herunter. Importiere diese in OpenMultipleChoice (OMC). Leere Fragen werden ausgelassen; bei unvollständigen Inhalten erscheint eine Warnung. OMC übernimmt die Inhalte, aber keine Klausurversionen, ursprünglichen Nummern oder Arbeitsstände.'],
+  ];
+  return <Modal opened={opened} onClose={onClose} title="So funktioniert ExamSync" size="lg"><p className="muted">Ein gemeinsames Heft für eure Klausurrekonstruktion.</p><Accordion variant="separated" defaultValue={topics[0]![0]}>{topics.map(([title,text])=><Accordion.Item key={title} value={title!}><Accordion.Control>{title}</Accordion.Control><Accordion.Panel><p className="help-copy">{text}</p></Accordion.Panel></Accordion.Item>)}</Accordion></Modal>;
+}
+function Failure({error}: {error: Error | null}) { return error ? <Alert color="red" role="alert" title="Das hat noch nicht geklappt">{error.message}</Alert> : null; }
+function Home() {
+  const navigate = useNavigate();
+  const [name, setName] = useState(''), [count, setCount] = useState<string | number>(40), [hasVersions, setHasVersions] = useState(''), [versions, setVersions] = useState<string[]>([]), [date,setDate] = useState('');
+  const [validation,setValidation] = useState(''),[help,setHelp]=useState(false);
+  const recent=recentExams();
+  const create = useMutation({ mutationFn: () => api<{exam: ExamRecord; editPath: string}>('/api/exams', undefined,
+    { name, questionCount: count, versions: hasVersions === 'yes' ? versions : ['unversioned'], examAt: date || null }),
+    onSuccess(data) {const saved=remember({ name: data.exam.name, editPath: data.editPath });navigate(data.editPath,{state:{created:true,localSaved:saved}});},
+  });
+  return <><nav className="site-nav"><Brand/><Button variant="subtle" color="gray" leftSection={<HelpCircle size={17}/>} onClick={()=>setHelp(true)}>So funktioniert’s</Button></nav>
+    <main className="home-layout"><section className="home-intro"><p className="eyebrow">GEMEINSAM REKONSTRUIEREN</p><h1>Klausur rekonstruieren</h1><p className="intro">Legt eine Klausur an und teilt den Link mit eurer Gruppe.</p><ol className="steps"><li><span className="step-number">01</span><div><h2>Klausur anlegen</h2><p>Name, Fragenanzahl und gegebenenfalls Versionen festlegen.</p></div></li><li><span className="step-number">02</span><div><h2>Link mit anderen teilen</h2><p>Alle finden ihre Fragennummer und ergänzen gemeinsam die Inhalte.</p></div></li><li><span className="step-number">03</span><div><h2>In OMC weiterlernen</h2><p>Fragen prüfen und als Archiv für OpenMultipleChoice herunterladen.</p></div></li></ol><div className="home-footnote"><Users size={17}/><span>Ohne Konto. Ein gemeinsamer Bearbeitungslink.</span></div></section>
+    <section className="create-panel" aria-labelledby="create-heading"><div className="panel-heading"><span className="section-icon"><FileCheck2 size={21}/></span><div><h2 id="create-heading">Neue Klausur</h2><p>Fragenanzahl und Versionen festlegen.</p></div></div>
+    <form onSubmit={e=>{e.preventDefault();if(!name.trim() || typeof count!=='number' || count<1 || count>1000){setValidation('Bitte Klausurname und eine Fragenanzahl zwischen 1 und 1.000 eingeben.');return;}if(!hasVersions || (hasVersions==='yes' && !versions.length)){setValidation('Bitte angeben, ob es Versionen gibt, und die verwendeten Versionen auswählen.');return;}setValidation('');create.mutate();}}><Stack gap="lg">
+      <TextInput label="Klausurname" description="Ein Name, den eure Mitstudierenden sofort erkennen." required maxLength={200} value={name} onChange={e=>setName(e.currentTarget.value)} placeholder="z. B. Pharmakologie · Winter 2026"/>
+      <NumberInput hideControls inputMode="numeric" label="Anzahl der Fragen" description="Die Anzahl auf einem Klausurbogen – sie gilt für jede Version." required min={1} max={1000} allowDecimal={false} value={count} onChange={setCount}/>
+      <Radio.Group label="Gibt es verschiedene Klausurversionen?" description="Zum Beispiel unterschiedliche Reihenfolgen auf Bogen A und B." value={hasVersions} onChange={setHasVersions} required><Group mt="sm"><Radio value="no" label="Nein, nur eine"/><Radio value="yes" label="Ja, mehrere"/></Group></Radio.Group>
+      {hasVersions==='yes' && <Checkbox.Group label="Welche Versionen gibt es?" value={versions} onChange={setVersions}><Group mt="sm">{['A','B','C','D'].map(v=><Checkbox key={v} value={v} label={`Version ${v}`}/>)}</Group></Checkbox.Group>}
+      <details className="optional-settings"><summary>Optional: Klausurdatum</summary><TextInput mt="sm" type="date" label="Klausurdatum" value={date} onChange={e=>setDate(e.currentTarget.value)}/></details>
+      {validation && <Alert color="red" role="alert">{validation}</Alert>}<Failure error={create.error}/><Button type="submit" loading={create.isPending} size="md" fullWidth rightSection={<ArrowRight size={18}/>}>Klausur anlegen</Button><p className="form-footnote"><Link2 size={14}/>Den Bearbeitungslink erhältst du im nächsten Schritt.</p>
+    </Stack></form></section>
+    {recent.length>0 && <section className="recent"><div className="section-title"><h2>Zuletzt auf diesem Gerät</h2><span className="muted">Nur in diesem Browser gespeichert</span></div>{recent.map(r=><Link className="recent-row" key={r.editPath} to={r.editPath}><BookOpen size={20}/><span>{r.name}</span><ArrowUpRight size={18}/></Link>)}</section>}
+    </main><footer className="site-footer"><span>ExamSync · Klausurrekonstruktion</span><button onClick={()=>setHelp(true)}>Fragen? So funktioniert’s</button></footer><Help opened={help} onClose={()=>setHelp(false)}/></>;
+}
+type Metadata={exam:ExamRecord;placements:PlacementRecord[];questions:QuestionRecord[];cases:CaseRecord[];generation:string};
+function Workbook() {
+  const navigate=useNavigate();
+  const {id}=useParams(),location=useLocation(),token=location.hash.slice(1);
+  const state=location.state as {created?:boolean;localSaved?:boolean}|null;
+  const [created]=useState(Boolean(state?.created)),[localSaveFailed]=useState(state?.localSaved===false);
+  useEffect(()=>{if(state?.created)navigate(`${location.pathname}${location.hash}`,{replace:true,state:null});},[state?.created,location.pathname,location.hash,navigate]);
+  const [sharing,setSharing]=useState(Boolean(state?.created)),[copied,setCopied]=useState(''),[help,setHelp]=useState(false),[drawer,setDrawer]=useState(false);
+  const [version,setVersion]=useState<Version|null>(()=>readLocal<Version|null>(`examsync:version:${id}`,null));
+  const [selected,setSelected]=useState(1),[filter,setFilter]=useState('all'),[statuses,setStatuses]=useState<Record<string,QuestionProgress>>({});
+  const [connected,setConnected]=useState(false),[exportRequest,setExportRequest]=useState(0);
+  const query=useQuery({queryKey:['exam',id,token],queryFn:()=>api<Metadata>(`/api/exams/${id}`,token),enabled:Boolean(token)});
+  const refresh=useCallback(()=>{void query.refetch();},[query.refetch]);
+  const onProgress=useCallback((next:Record<string,QuestionProgress>)=>setStatuses(next),[]);
+  const onConnection=useCallback((online:boolean)=>setConnected(online),[]);
+  const effectiveVersion=query.data?.exam.versions.length===1?query.data.exam.versions[0]!:query.data?.exam.versions.includes(version!)?version:null;
+  const allocate=useMutation({mutationFn:(position:{version:Version;number:number})=>api(`/api/exams/${id}/positions`,token,position),onSuccess:refresh});
+  const editPath=`/exam/${id}#${token}`;
+  useEffect(()=>{if(query.data)remember({name:query.data.exam.name,editPath});},[query.data?.exam.name,editPath]);
+  async function copy(value:string){try{await navigator.clipboard.writeText(value);setCopied('Link kopiert. Du kannst ihn jetzt weitergeben.');}catch{setCopied('Bitte den Link im Feld auswählen und manuell kopieren.');}}
+  if(!token)return <main className="message-page"><Brand/><h1>Der Bearbeitungslink fehlt.</h1><p>Öffne den vollständigen Link aus eurer Gruppe. Der Teil nach dem Zeichen # gehört dazu.</p><Button component={Link} to="/">Zur Startseite</Button></main>;
+  if(query.isPending)return <main className="message-page"><Brand/><p role="status">Klausur wird geladen …</p><Skeleton height={60} mt="lg"/><Skeleton height={240} mt="lg"/></main>;
+  if(query.error && !query.data)return <main className="message-page"><Brand/><h1>Die Klausur ist gerade nicht erreichbar.</h1><Failure error={query.error}/><Button mt="lg" onClick={()=>query.refetch()}>Erneut versuchen</Button><p><Link to="/">Zur Startseite</Link></p></main>;
+  const {exam,placements,questions,cases,generation}=query.data!;
+  const position=(n:number)=>placements.find(p=>p.version===effectiveVersion && p.number===n);
+  const progress=(n:number):QuestionProgress=>{const p=position(n);return p?statuses[p.questionId]??'empty':'empty';};
+  const complete=Array.from({length:exam.questionCount},(_,i)=>progress(i+1)).filter(p=>p==='complete').length;
+  const active=questions.find(q=>q.id===position(selected)?.questionId);
+  function selectQuestion(number:number){setSelected(number);setDrawer(false);}
+  function chooseVersion(v:string|null){setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);setSelected(1);}
+  const navigation=<><div className="nav-heading"><h2>Fragenübersicht</h2><Badge variant="light" color="gray">{exam.questionCount}</Badge></div>{exam.versions.length>1&&<Select label="Meine Klausurversion" description="Wie auf deinem Klausurbogen." mb="lg" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={effectiveVersion} onChange={chooseVersion}/>}
+    <div className="coverage"><div><strong>{complete} von {exam.questionCount}</strong><span>vollständig</span></div><Progress value={100*complete/exam.questionCount} size={5} mt="sm"/><p>Inhalte ergänzen und eine richtige Antwort auswählen.</p></div>
+    <SegmentedControl fullWidth size="xs" value={filter} onChange={setFilter} data={[{value:'all',label:'Alle'},{value:'open',label:'Offen'},{value:'complete',label:'Vollständig'}]}/>
+    <div className="question-grid">{Array.from({length:exam.questionCount},(_,i)=>i+1).filter(n=>filter==='all'||(filter==='open'?progress(n)!=='complete':progress(n)==='complete')).map(n=><button key={n} className={`${n===selected?'active':''} state-${progress(n)}`} aria-label={`Frage ${n}, ${progressLabels[progress(n)]}`} aria-current={n===selected?'step':undefined} onClick={()=>selectQuestion(n)}><span>{n}</span>{progress(n)==='complete'?<Check size={11}/>:progress(n)==='started'?<span className="question-dot"/>:null}</button>)}</div>
+    {filter==='complete'&&complete===0&&<p className="muted nav-empty">Noch keine vollständigen Fragen. Jeder Anfang zählt.</p>}<div className="question-legend"><span><span className="legend-empty"/>Leer</span><span><span className="question-dot"/>Begonnen</span><span><Check size={12}/>Vollständig</span></div><p className="nav-note">„Vollständig“ beschreibt den Arbeitsstand, nicht die fachliche Richtigkeit.</p></>;
+  return <><nav className="site-nav workbook-nav"><Brand/><Group gap="xs"><Button variant="subtle" color="gray" leftSection={<HelpCircle size={17}/>} onClick={()=>setHelp(true)}>Hilfe</Button><Button variant="outline" leftSection={<Share2 size={16}/>} onClick={()=>{setSharing(true);setCopied('');}}>Link teilen</Button></Group></nav>
+    <main className="workbook"><header className="exam-header"><div><div className="eyebrow">REKONSTRUKTIONSHEFT</div><h1>{exam.name}</h1><p className="exam-meta">{exam.questionCount} Fragen{exam.examAt?` · ${new Date(exam.examAt).toLocaleDateString('de-DE')}`:''}<span className="meta-divider">/</span>Gemeinsam bearbeiten · automatisch speichern</p></div><Button className="header-export" variant="light" leftSection={<Download size={17}/>} disabled={!connected||!effectiveVersion} onClick={()=>setExportRequest(n=>n+1)}>Prüfen & exportieren</Button></header>
+    {query.isRefetchError && <Alert color="yellow" role="alert" title="Fragenübersicht konnte nicht aktualisiert werden">Die zuletzt geladene Übersicht bleibt sichtbar. <Button variant="subtle" loading={query.isFetching} onClick={()=>void query.refetch()}>Übersicht erneut laden</Button></Alert>}
+    {!effectiveVersion?<section className="version-welcome"><span className="section-icon"><BookOpen size={24}/></span><h2>Welche Version hast du?</h2><p>Die Nummerierung kann sich zwischen Klausurversionen unterscheiden. Wähle die Version auf deinem Bogen, damit du an der richtigen Frage arbeitest.</p><Select label="Meine Klausurversion" placeholder="Version auswählen" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={version} onChange={chooseVersion}/><p className="muted">Du kannst deine Auswahl später jederzeit ändern.</p></section>:<div className="workspace"><aside className="desktop-navigation">{navigation}</aside><section className="question"><div className="mobile-navigation"><Button variant="default" leftSection={<List size={17}/>} onClick={()=>setDrawer(true)}>Frage {selected} von {exam.questionCount}</Button>{effectiveVersion!=='unversioned'&&<span>Version {effectiveVersion}</span>}</div><div className="question-heading"><div><p className="eyebrow">{effectiveVersion==='unversioned'?'REKONSTRUKTION':`VERSION ${effectiveVersion}`}</p><h2>Frage {selected.toString().padStart(2,'0')}</h2></div><Badge color="gray" variant="outline">{progressLabels[progress(selected)]}</Badge></div>
+      <Failure error={allocate.error}/>{!active&&<div className="empty-question"><span className="empty-icon"><CircleDashed size={30} strokeWidth={1.3}/></span><h3>Noch kein Inhalt.</h3><p>Öffne Frage {selected}, um mit der Eingabe zu beginnen.</p><Button loading={allocate.isPending} disabled={!connected} rightSection={<ArrowRight size={17}/>} onClick={()=>allocate.mutate({version:effectiveVersion,number:selected})}>Frage {selected} bearbeiten</Button><span className="muted"></span></div>}
+      <Suspense fallback={<p role="status">Editor wird geladen …</p>}><QuestionEditor cases={cases} placements={placements} versions={exam.versions} examId={id!} generation={generation} token={token} question={active} questions={questions} refresh={refresh} onProgress={onProgress} onConnection={onConnection} exportRequest={exportRequest}/></Suspense>
+      <div className="question-actions"><Button variant="subtle" color="gray" disabled={selected===1} leftSection={<ChevronLeft size={17}/>} onClick={()=>selectQuestion(selected-1)}>Zurück</Button><span>{selected} / {exam.questionCount}</span><Button variant="subtle" color="gray" disabled={selected===exam.questionCount} rightSection={<ChevronRight size={17}/>} onClick={()=>selectQuestion(selected+1)}>Weiter</Button></div></section></div>}
+    </main><Drawer closeButtonProps={{'aria-label':'Schließen'}} opened={drawer} onClose={()=>setDrawer(false)} title="Frage auswählen" size="100%" className="question-drawer">{navigation}</Drawer>
+    <Modal opened={sharing} onClose={()=>setSharing(false)} title={created?'Eure Klausur ist angelegt':'Gemeinsam weiterarbeiten'} size="md"><div className="share-intro"><span className="section-icon"><Link2 size={24}/></span><h3>Bearbeitungslink</h3><p>Schicke ihn an deine Mitstudierenden. Alle mit dem Link können Fragen bearbeiten und exportieren.</p></div><Stack><TextInput label="Gemeinsamer Bearbeitungslink" readOnly value={`${window.location.origin}${editPath}`} onFocus={e=>e.currentTarget.select()}/><Button leftSection={copied.startsWith('Link kopiert')?<Check size={17}/>:<Share2 size={17}/>} onClick={()=>copy(`${window.location.origin}${editPath}`)}>Link kopieren</Button>{copied&&<p className="copy-result" role="status">{copied}</p>}<div className="share-note"><strong>Zugang zur Klausur</strong><p>Der Link ist euer Zugang zur Klausur. Alle mit dem Link dürfen mitarbeiten. Klausuren können nicht gelöscht werden.</p>{localSaveFailed&&<p role="alert">Der Link konnte nicht auf diesem Gerät gespeichert werden. Bitte kopiere ihn jetzt.</p>}</div></Stack></Modal><Help opened={help} onClose={()=>setHelp(false)}/></>;
+}
+const theme=createTheme({primaryColor:'ink',colors:{ink:['#eef4f7','#dce8ef','#b3ccdc','#88afc6','#6696b4','#4e86a9','#3e779b','#2e6588','#205371','#163f57']},fontFamily:'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',headings:{fontFamily:'Georgia, "Times New Roman", serif'},defaultRadius:'sm',components:{Button:Button.extend({defaultProps:{fw:600}}),Modal:Modal.extend({defaultProps:{centered:true,overlayProps:{backgroundOpacity:0.25,blur:0},closeButtonProps:{'aria-label':'Schließen'}}}),TextInput:TextInput.extend({defaultProps:{size:'md'}}),NumberInput:NumberInput.extend({defaultProps:{size:'md'}}),Select:Select.extend({defaultProps:{size:'md'}})}});
+export function App(){
+  const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}));
+  return <MantineProvider theme={theme} forceColorScheme="light"><QueryClientProvider client={queryClient}><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/exam/:id" element={<Workbook/>}/><Route path="*" element={<main className="message-page"><Brand/><h1>Seite nicht gefunden</h1><Link to="/">Zur Startseite</Link></main>}/></Routes></BrowserRouter></QueryClientProvider></MantineProvider>;
+}

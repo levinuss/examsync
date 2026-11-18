@@ -1,0 +1,37 @@
+import { useEffect, useId, useState } from 'react';
+import { useEditor } from '@tiptap/react';
+import { collaborativeExtensions } from '../editor/extensions.js';
+import { RichTextEditor } from '@mantine/tiptap';
+import { Alert, Button, Popover } from '@mantine/core';
+import { Check, Cloud, CloudOff, Users, ChevronDown, Type } from 'lucide-react';
+
+import type { Session } from './use-collaboration.js';
+import { fragmentName } from '../domain/exam.js';
+import '@mantine/tiptap/styles.css';
+
+const labels={boldControlLabel:'Fett',italicControlLabel:'Kursiv',bulletListControlLabel:'Aufzählung',orderedListControlLabel:'Nummerierte Liste',subscriptControlLabel:'Tiefgestellt',superscriptControlLabel:'Hochgestellt',linkControlLabel:'Link einfügen',unlinkControlLabel:'Link entfernen',undoControlLabel:'Rückgängig',redoControlLabel:'Wiederholen',linkEditorInputLabel:'Link-Adresse',linkEditorInputPlaceholder:'https://',linkEditorExternalLink:'In neuem Tab öffnen',linkEditorInternalLink:'Im selben Tab öffnen',linkEditorSave:'Übernehmen'};
+export function TextField({session,entity,id,field,label,limit=2000,description,placeholder,compact=false}: {session:Session;entity:'question'|'answer'|'case';id:string;field:'text'|'hint'|'comment';label:string;limit?:number;description?:string;placeholder?:string;compact?:boolean}) {
+  const labelId=useId();
+  const [formatting,setFormatting]=useState(false);
+  const [length,setLength]=useState(0);
+  const editor=useEditor({extensions:collaborativeExtensions(session.doc,fragmentName(entity,id,field)),
+    editable:!session.revoked,editorProps:{attributes:{'aria-labelledby':labelId,role:'textbox','aria-multiline':'true'},
+      transformPastedHTML(html) {
+        const parsed=new DOMParser().parseFromString(html,'text/html');
+        parsed.querySelectorAll('script,style,iframe,img,svg,object').forEach(n=>n.remove());
+        parsed.querySelectorAll('*').forEach(el=>{for(const attr of [...el.attributes])if(!['href','title'].includes(attr.name))el.removeAttribute(attr.name);});
+        return parsed.body.innerHTML;
+      },
+    },onCreate({editor}) {setLength([...editor.getHTML()].length);},onUpdate({editor}) {setLength([...editor.getHTML()].length);},
+  },[session.doc,id,field]);
+  useEffect(()=>{editor?.setEditable(!session.revoked);},[editor,session.revoked]);
+  return <div className={`text-field ${compact?'compact-field':''}`} data-formatting={formatting}><div className="field-title-row"><div id={labelId} className="field-label">{label}</div>{compact&&<button className="format-toggle" type="button" aria-label={`Formatierung für ${label}`} aria-expanded={formatting} onClick={()=>setFormatting(v=>!v)}><Type size={14}/><span>Formatieren</span></button>}</div>{description&&<p className="field-description">{description}</p>}<RichTextEditor editor={editor} labels={labels}>
+    <RichTextEditor.Toolbar><RichTextEditor.ControlsGroup><RichTextEditor.Bold/><RichTextEditor.Italic/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.BulletList/><RichTextEditor.OrderedList/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Subscript/><RichTextEditor.Superscript/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Link/><RichTextEditor.Unlink/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Undo/><RichTextEditor.Redo/></RichTextEditor.ControlsGroup></RichTextEditor.Toolbar><RichTextEditor.Content data-placeholder={placeholder??'Text ergänzen …'}/>
+  </RichTextEditor>{length>limit && <Alert color="yellow" mt="xs">Der formatierte Text hat {length} Zeichen. Für den OMC-Export sind höchstens {limit} erlaubt. Dein Text bleibt gespeichert.</Alert>}</div>;
+}
+export function SaveStatus({session}:{session:Session|null}) {
+  const [clearError,setClearError]=useState('');
+  if(!session)return <p className="connection-loading" role="status">Verbindung wird hergestellt …</p>;
+  const saved=session.status==='Gespeichert';
+  return <div className="save-status"><div className="save-status-row"><Popover width={300} position="bottom-start" withArrow><Popover.Target><button className={`save-indicator ${saved?'is-saved':''}`} type="button"><span role="status">{saved?<Check size={14}/>:session.online?<Cloud size={14}/>:<CloudOff size={14}/>} {session.status}</span><ChevronDown size={12}/></button></Popover.Target><Popover.Dropdown><strong>Automatisch gespeichert</strong><p className="help-copy">„Gespeichert“ bedeutet, dass der Server deine Änderungen bestätigt hat. Bei einer Unterbrechung bleiben Entwürfe nach Möglichkeit auf diesem Gerät erhalten.</p><Button variant="subtle" color="gray" size="sm" onClick={()=>{void session.clearLocal().catch(e=>setClearError(e.message));}}>Lokale Entwürfe löschen</Button><p className="muted">Lokale Entwürfe helfen beim Wiederherstellen nach einer Unterbrechung. Lösche sie erst, wenn alles gespeichert ist.</p>{clearError&&<p role="alert">{clearError}</p>}</Popover.Dropdown></Popover><span className="presence"><Users size={14}/>{session.people===1?'Nur du verbunden':`${session.people} Personen in dieser Klausur`}</span></div>{session.warning&&<Alert color="yellow" mt="sm">{session.warning}</Alert>}{(session.revoked||!session.online||session.status==='Speichern fehlgeschlagen')&&<div className="connection-note"><p>Texte kannst du bei einer kurzen Unterbrechung weiter ergänzen. Neue Fragen und Antwortänderungen brauchen eine Verbindung.</p></div>}</div>;
+}

@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://localhost:3000/"}
+import 'fake-indexeddb/auto';
+import { StrictMode } from 'react';
+import { archiveSchema } from '../src/omc/archive.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import WebSocket from 'ws';
+import type { Editor } from '@tiptap/core';
+import { App } from '../src/client/app.js';
+import { openSqlite, migrate } from '../src/storage/database.js';
+import { WorkbookStore } from '../src/storage/workbook.js';
+import { createApp } from '../src/server/app.js';
+let db:ReturnType<typeof openSqlite>,server:Awaited<ReturnType<typeof createApp>>;
+const realFetch=globalThis.fetch;
+beforeEach(async()=>{
+  localStorage.clear();window.history.replaceState(null,'','/');
+  Object.defineProperty(window,'matchMedia',{configurable:true,value:vi.fn((query:string)=>({matches:query.includes('prefers-reduced-motion'),media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()}))});
+  vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});
+  Element.prototype.scrollIntoView=vi.fn();
+  Range.prototype.getClientRects=()=>[] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect=()=>new DOMRect();
+  db=openSqlite(':memory:');await migrate(db);server=await createApp(new WorkbookStore(db),{origin:'http://localhost:3000'});
+  const address=await server.listen({host:'127.0.0.1',port:0});
+  vi.stubGlobal('WebSocket',class extends WebSocket{
+    constructor(url:string){super(url.replace('ws://localhost:3000',address.replace('http:','ws:')),{origin:'http://localhost:3000'});}
+  });
+  vi.stubGlobal('fetch',async(input:string|URL|Request,init?:RequestInit)=>{
+    const url=String(input);
+    if(!url.startsWith('/api/'))return realFetch(input,init);
+    const response=await server.inject({method:(init?.method??'GET') as 'GET'|'POST',url,headers:init?.headers as Record<string,string>,payload:init?.body as string|undefined});
+    return new Response(response.body,{status:response.statusCode,headers:{'Content-Type':'application/json'}});
+  });
+});
+afterEach(async()=>{cleanup();await server?.close();await db?.close();vi.unstubAllGlobals();localStorage.clear();});
+function editor(label:string):Editor{return (screen.getByRole('textbox',{name:label}) as HTMLElement&{editor:Editor}).editor;}
+it('creates, collaboratively edits, keeps focus during metadata refresh, saves, reopens and prepares an export',async()=>{
+  const user=userEvent.setup();const view=render(<StrictMode><App/></StrictMode>);
+  await user.type(screen.getByRole('textbox',{name:'Klausurname'}),'Review-Klausur');
+  await user.click(screen.getByRole('radio',{name:'Nein, nur eine'}));
+  await user.click(screen.getByRole('button',{name:'Klausur anlegen'}));
+  const dialog=await screen.findByRole('dialog',{name:'Eure Klausur ist angelegt'});
+  const link=within(dialog).getByRole('textbox',{name:'Gemeinsamer Bearbeitungslink'}) as HTMLInputElement;
+  expect(link.value).toMatch(/\/exam\/[a-f0-9-]{36}#[A-Za-z0-9_-]{43}$/);
+  const editPath=new URL(link.value).pathname+new URL(link.value).hash;
+  await user.click(within(dialog).getByRole('button',{name:'Schließen'}));
+  const start=await screen.findByRole('button',{name:'Frage 1 bearbeiten'});
+  await waitFor(()=>expect((start as HTMLButtonElement).disabled).toBe(false),{timeout:4000});await user.click(start);
+  await screen.findByRole('textbox',{name:'Fragentext'});
+  await act(async()=>{
+    editor('Fragentext').commands.insertContent('<p>Welche Aussage ist <strong>nicht</strong> richtig?</p>');
+    editor('Antwort A – Text').commands.insertContent('Eine Antwort');
+    editor('Antwort B – Text').commands.insertContent('Andere Antwort');
+  });
+  await user.click(screen.getByRole('radio',{name:'Antwort B als richtig markieren'}));
+  await waitFor(()=>expect((screen.getByRole('radio',{name:'Antwort B als richtig markieren'}) as HTMLInputElement).checked).toBe(true));
+  await screen.findByText('Gespeichert',{exact:true},{timeout:4000});
+  await user.click(screen.getAllByText('Antworthinweis',{exact:true})[0]!);
+  await screen.findByRole('textbox',{name:'Antworthinweis zu Antwort A'});
+  await act(async()=>{editor('Antworthinweis zu Antwort A').commands.insertContent('Hinweis zu A');});
+  await user.click(screen.getByText('Fallbeschreibung',{selector:'summary'}));
+  await user.click(await screen.findByRole('button',{name:'Anlegen'}));
+  await screen.findByRole('textbox',{name:'Fallbeschreibung'});
+  await act(async()=>{editor('Fallbeschreibung').commands.insertContent('Ein gemeinsamer Fall.');});
+  await screen.findByText('Gespeichert',{exact:true},{timeout:4000});
+  const field=screen.getByRole('textbox',{name:'Fragentext'});field.focus();
+  const [,examId]=new URL(`http://localhost:3000${editPath}`).pathname.split('/').slice(1);
+  const token=editPath.split('#')[1]!;
+  const read=(await server.inject({url:`/api/exams/${examId}`,headers:{authorization:`Bearer ${token}`}})).json();
+  const question=read.questions[0];
+  const fetchApi=globalThis.fetch;
+  vi.stubGlobal('fetch',(input:Parameters<typeof fetch>[0],init?:RequestInit)=>{
+    if(String(input)===`/api/exams/${examId}` && init?.method==='GET')
+      return Promise.resolve(Response.json({message:'Vorübergehend nicht erreichbar'},{status:503}));
+    return fetchApi(input,init);
+  });
+  await act(async()=>{const response=await server.inject({method:'POST',url:`/api/exams/${examId}/questions/${question.id}/answers`,headers:{authorization:`Bearer ${token}`},payload:{revision:question.revision,operation:{kind:'add'}}});expect(response.statusCode).toBe(200);});
+  const retry=await screen.findByRole('button',{name:'Übersicht erneut laden'});
+  expect(screen.getByRole('textbox',{name:'Fragentext'})).toBe(field);
+  expect(document.activeElement).toBe(field);
+  vi.stubGlobal('fetch',fetchApi);
+  await user.click(retry);
+  await screen.findByRole('textbox',{name:'Antwort F – Text'});
+  expect(screen.queryByRole('button',{name:'Übersicht erneut laden'})).toBeNull();
+  expect(screen.getByRole('textbox',{name:'Fragentext'})).toBe(field);
+  await screen.findByText('Gespeichert',{exact:true},{timeout:4000});
+  view.unmount();render(<StrictMode><App/></StrictMode>);
+  await screen.findByRole('textbox',{name:'Fragentext'});
+  await user.click(screen.getByRole('button',{name:'Frage 2, Leer'}));
+  expect(screen.queryByRole('textbox',{name:'Fragentext'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Frage 2 bearbeiten'})).toBeTruthy();
+  const beforeOpening=(await server.inject({url:`/api/exams/${examId}`,headers:{authorization:`Bearer ${token}`}})).json();
+  expect(beforeOpening.placements).toHaveLength(1);
+  await user.click(screen.getByRole('button',{name:'Frage 1, Vollständig'}));
+  await screen.findByRole('textbox',{name:'Fragentext'});
+  expect(editor('Fragentext').getText()).toContain('Welche Aussage ist nicht richtig?');
+  await screen.findByRole('textbox',{name:'Antworthinweis zu Antwort A'});
+  expect(editor('Antworthinweis zu Antwort A').getText()).toContain('Hinweis zu A');
+  expect(editor('Fallbeschreibung').getText()).toContain('Ein gemeinsamer Fall.');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await screen.findByText('Gespeichert',{exact:true},{timeout:4000});
+  const open=screen.getByRole('button',{name:'Export prüfen'});await waitFor(()=>expect((open as HTMLButtonElement).disabled).toBe(false));await user.click(open);
+  const exportDialog=await screen.findByRole('dialog',{name:'Für OpenMultipleChoice exportieren'});
+  await user.click(within(exportDialog).getByRole('button',{name:'Inhalte prüfen & Datei vorbereiten'}));
+  await screen.findByText('1 Frage vorbereitet');
+  const download=screen.getByRole('button',{name:'OMC-Archiv herunterladen'}) as HTMLButtonElement;
+  expect(download.disabled).toBe(false);
+  let downloadedBlob:Blob|undefined,downloadedName='';
+  Object.defineProperty(URL,'createObjectURL',{configurable:true,value:vi.fn((blob:Blob)=>{downloadedBlob=blob;return 'blob:review-download';})});
+  const revoked=vi.fn();Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:revoked});
+  const anchor=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){downloadedName=this.download;});
+  await user.click(download);
+  expect(downloadedName).toBe('Review-Klausur.omcarchive.json');expect(downloadedBlob).toBeTruthy();
+  const json=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(downloadedBlob!);});
+  const archive=archiveSchema.parse(JSON.parse(json));expect(archive.questions[0]!.text).toContain('<strong>nicht</strong>');
+  expect(archive.questions[0]!.answers).toHaveLength(2);
+  expect(archive.questions[0]!.answers[0]!.hint).toContain('Hinweis zu A');
+  expect(archive.cases[0]!.text).toContain('Ein gemeinsamer Fall.');
+  await waitFor(()=>expect(revoked).toHaveBeenCalledWith('blob:review-download'),{timeout:2000});anchor.mockRestore();
+},25000);
