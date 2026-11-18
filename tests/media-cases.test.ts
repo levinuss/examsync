@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { randomBytes } from 'node:crypto';
 import * as Y from 'yjs';
 import { openSqlite, migrate } from '../src/storage/database.js';
 import { WorkbookStore } from '../src/storage/workbook.js';
@@ -33,6 +34,23 @@ it('validates raster content, protects image access, embeds bytes, and excludes 
  expect((await app.inject({method:'DELETE',url,headers:e.headers})).statusCode).toBe(204);
  expect((await app.inject({url,headers:e.headers})).statusCode).toBe(404);
  const empty=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}});expect(empty.statusCode).toBe(422);expect(empty.json().message).toContain('keine Fragen mit Inhalt');
+});
+it('exports a large stored PNG as an upload-sized JPEG while keeping the original',async()=>{
+ const e=await exam();
+ const width=1024,height=1024;
+ const png=await sharp(randomBytes(width*height*3),{raw:{width,height,channels:3}}).png().toBuffer();
+ const response=await upload(e,png);
+ expect(response.statusCode).toBe(201);
+ expect(response.json().sizeBytes).toBeGreaterThan(2*1024*1024);
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}});
+ expect(exported.statusCode).toBe(200);
+ const [mime,base64]=exported.json().archive.questions[0].images[0].base64.split(',');
+ const bytes=Buffer.from(base64,'base64');
+ expect(mime).toBe('data:image/jpeg;base64');
+ expect(bytes.length).toBeLessThanOrEqual(2_000_000);
+ expect(await sharp(bytes).metadata()).toMatchObject({format:'jpeg',width,height});
+ const original=await app.inject({url:`/api/exams/${e.id}/images/${response.json().id}`,headers:e.headers});
+ expect(original.rawPayload).toEqual(png);
 });
 it('rejects disguised SVG, corrupted files and oversized uploads without storing them',async()=>{
  const e=await exam();

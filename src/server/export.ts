@@ -6,7 +6,7 @@ import { authoringExtensions } from '../editor/extensions.js';
 import { fragmentName } from '../domain/exam.js';
 import { archiveFilename, exportArchive, sanitize, type MaterializedExam, type Version } from '../omc/archive.js';
 import type { WorkbookStore } from '../storage/workbook.js';
-import type { PrivateMedia } from './media.js';
+import { encodeOmcImage, type PrivateMedia } from './media.js';
 export class ExportError extends Error {}
 export async function prepareExport(store:WorkbookStore,id:string,hash:string,version?:Version,media?:PrivateMedia) {
   const snapshot=await store.exportSnapshot(id,hash);
@@ -34,11 +34,11 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       if(!stem&&!hint&&!comment&&!sourceImages.length&&!answers.some(a=>a.text!==null||a.hint!==null)){excludedEmpty++;continue;}
       const images:MaterializedExam['questions'][number]['images']=[];
       for(const image of sourceImages){
-        embeddedBytes+=Number(image.size_bytes);
-        if(embeddedBytes>64*1024*1024)throw new ExportError('Die Bilder überschreiten zusammen 64 MB. Bitte eine einzelne Version exportieren.');
         if(!media)throw new ExportError('Der Bildspeicher ist nicht verfügbar.');
-        const bytes=await media.read(String(image.storage_key));
-        images.push({id:String(image.id),base64:`data:${image.mime_type};base64,${bytes.toString('base64')}`});
+        const {bytes,mimeType}=await encodeOmcImage(await media.read(String(image.storage_key)));
+        embeddedBytes+=bytes.length;
+        if(embeddedBytes>64*1024*1024)throw new ExportError('Die Bilder überschreiten zusammen 64 MB. Bitte eine einzelne Version exportieren.');
+        images.push({id:String(image.id),base64:`data:${mimeType};base64,${bytes.toString('base64')}`});
       }
       const positions=snapshot.placements.filter(p=>p.question_id===qid);
       const label=positions.map(p=>p.version==='unversioned'?`Frage ${p.question_number}`:`${p.version}/${p.question_number}`).join(', ');
