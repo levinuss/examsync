@@ -58,15 +58,21 @@ function Home() {
     </main><footer className="site-footer"><span>ExamSync · Klausurrekonstruktion</span><button onClick={()=>setHelp(true)}>Fragen? So funktioniert’s</button></footer><Help opened={help} onClose={()=>setHelp(false)}/></>;
 }
 type Metadata={exam:ExamRecord;placements:PlacementRecord[];questions:QuestionRecord[];cases:CaseRecord[];generation:string};
-function Workbook() {
+function WorkbookRoute() {
+  const {id}=useParams();
+  return <Workbook key={id} id={id!}/>;
+}
+function Workbook({id}:{id:string}) {
   const navigate=useNavigate();
-  const {id}=useParams(),location=useLocation(),token=location.hash.slice(1);
+  const location=useLocation(),token=location.hash.slice(1);
   const state=location.state as {created?:boolean;localSaved?:boolean}|null;
   const [created]=useState(Boolean(state?.created)),[localSaveFailed]=useState(state?.localSaved===false);
   useEffect(()=>{if(state?.created)navigate(`${location.pathname}${location.hash}`,{replace:true,state:null});},[state?.created,location.pathname,location.hash,navigate]);
   const [sharing,setSharing]=useState(Boolean(state?.created)),[copied,setCopied]=useState(''),[help,setHelp]=useState(false),[drawer,setDrawer]=useState(false);
   const [version,setVersion]=useState<Version|null>(()=>readLocal<Version|null>(`examsync:version:${id}`,null));
-  const [selected,setSelected]=useState(1),[filter,setFilter]=useState('all'),[statuses,setStatuses]=useState<Record<string,QuestionProgress>>({});
+  const positionKey=`examsync:questions:${id}`;
+  const [lastQuestions,setLastQuestions]=useState(()=>readLocal<Partial<Record<Version,number>>>(positionKey,{}));
+  const [filter,setFilter]=useState('all'),[statuses,setStatuses]=useState<Record<string,QuestionProgress>>({});
   const [connected,setConnected]=useState(false),[exportRequest,setExportRequest]=useState(0);
   const query=useQuery({queryKey:['exam',id,token],queryFn:()=>api<Metadata>(`/api/exams/${id}`,token),enabled:Boolean(token)});
   const refresh=useCallback(()=>{void query.refetch();},[query.refetch]);
@@ -82,12 +88,21 @@ function Workbook() {
   if(query.isPending)return <main className="message-page"><Brand/><p role="status">Klausur wird geladen …</p><Skeleton height={60} mt="lg"/><Skeleton height={240} mt="lg"/></main>;
   if(query.error && !query.data)return <main className="message-page"><Brand/><h1>Die Klausur ist gerade nicht erreichbar.</h1><Failure error={query.error}/><Button mt="lg" onClick={()=>query.refetch()}>Erneut versuchen</Button><p><Link to="/">Zur Startseite</Link></p></main>;
   const {exam,placements,questions,cases,generation}=query.data!;
+  const lastQuestion=effectiveVersion ? lastQuestions[effectiveVersion] : undefined;
+  const selected=typeof lastQuestion==='number' && Number.isInteger(lastQuestion) &&
+    lastQuestion>=1 && lastQuestion<=exam.questionCount ? lastQuestion : 1;
   const position=(n:number)=>placements.find(p=>p.version===effectiveVersion && p.number===n);
   const progress=(n:number):QuestionProgress=>{const p=position(n);return p?statuses[p.questionId]??'empty':'empty';};
   const complete=Array.from({length:exam.questionCount},(_,i)=>progress(i+1)).filter(p=>p==='complete').length;
   const active=questions.find(q=>q.id===position(selected)?.questionId);
-  function selectQuestion(number:number){setSelected(number);setDrawer(false);}
-  function chooseVersion(v:string|null){setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);setSelected(1);}
+  function selectQuestion(number:number){
+    if(!effectiveVersion)return;
+    const next={...lastQuestions,[effectiveVersion]:number};
+    setLastQuestions(next);
+    saveLocal(positionKey,next);
+    setDrawer(false);
+  }
+  function chooseVersion(v:string|null){setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);}
   const navigation=<><div className="nav-heading"><h2>Fragenübersicht</h2><Badge variant="light" color="gray">{exam.questionCount}</Badge></div>{exam.versions.length>1&&<Select label="Meine Klausurversion" description="Wie auf deinem Klausurbogen." mb="lg" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={effectiveVersion} onChange={chooseVersion}/>}
     <div className="coverage"><div><strong>{complete} von {exam.questionCount}</strong><span>vollständig</span></div><Progress value={100*complete/exam.questionCount} size={5} mt="sm"/><p>Inhalte ergänzen und eine richtige Antwort auswählen.</p></div>
     <SegmentedControl fullWidth size="xs" value={filter} onChange={setFilter} data={[{value:'all',label:'Alle'},{value:'open',label:'Offen'},{value:'complete',label:'Vollständig'}]}/>
@@ -106,5 +121,5 @@ function Workbook() {
 const theme=createTheme({primaryColor:'ink',colors:{ink:['#eef4f7','#dce8ef','#b3ccdc','#88afc6','#6696b4','#4e86a9','#3e779b','#2e6588','#205371','#163f57']},fontFamily:'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',headings:{fontFamily:'Georgia, "Times New Roman", serif'},defaultRadius:'sm',components:{Button:Button.extend({defaultProps:{fw:600}}),Modal:Modal.extend({defaultProps:{centered:true,overlayProps:{backgroundOpacity:0.25,blur:0},closeButtonProps:{'aria-label':'Schließen'}}}),TextInput:TextInput.extend({defaultProps:{size:'md'}}),NumberInput:NumberInput.extend({defaultProps:{size:'md'}}),Select:Select.extend({defaultProps:{size:'md'}})}});
 export function App(){
   const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}));
-  return <MantineProvider theme={theme} forceColorScheme="light"><QueryClientProvider client={queryClient}><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/exam/:id" element={<Workbook/>}/><Route path="*" element={<main className="message-page"><Brand/><h1>Seite nicht gefunden</h1><Link to="/">Zur Startseite</Link></main>}/></Routes></BrowserRouter></QueryClientProvider></MantineProvider>;
+  return <MantineProvider theme={theme} forceColorScheme="light"><QueryClientProvider client={queryClient}><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/exam/:id" element={<WorkbookRoute/>}/><Route path="*" element={<main className="message-page"><Brand/><h1>Seite nicht gefunden</h1><Link to="/">Zur Startseite</Link></main>}/></Routes></BrowserRouter></QueryClientProvider></MantineProvider>;
 }

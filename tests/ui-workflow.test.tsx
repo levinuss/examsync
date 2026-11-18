@@ -14,7 +14,9 @@ import { WorkbookStore } from '../src/storage/workbook.js';
 import { createApp } from '../src/server/app.js';
 let db:ReturnType<typeof openSqlite>,server:Awaited<ReturnType<typeof createApp>>;
 const realFetch=globalThis.fetch;
+const sockets:WebSocket[]=[];
 beforeEach(async()=>{
+  sockets.length=0;
   localStorage.clear();window.history.replaceState(null,'','/');
   Object.defineProperty(window,'matchMedia',{configurable:true,value:vi.fn((query:string)=>({matches:query.includes('prefers-reduced-motion'),media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()}))});
   vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});
@@ -24,7 +26,7 @@ beforeEach(async()=>{
   db=openSqlite(':memory:');await migrate(db);server=await createApp(new WorkbookStore(db),{origin:'http://localhost:3000'});
   const address=await server.listen({host:'127.0.0.1',port:0});
   vi.stubGlobal('WebSocket',class extends WebSocket{
-    constructor(url:string){super(url.replace('ws://localhost:3000',address.replace('http:','ws:')),{origin:'http://localhost:3000'});}
+    constructor(url:string){super(url.replace('ws://localhost:3000',address.replace('http:','ws:')),{origin:'http://localhost:3000'});sockets.push(this);}
   });
   vi.stubGlobal('fetch',async(input:string|URL|Request,init?:RequestInit)=>{
     const url=String(input);
@@ -119,3 +121,47 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   expect(archive.cases[0]!.text).toContain('Ein gemeinsamer Fall.');
   await waitFor(()=>expect(revoked).toHaveBeenCalledWith('blob:review-download'),{timeout:2000});anchor.mockRestore();
 },25000);
+
+it('restores the last question separately for each version after reload',async()=>{
+  const created=(await server.inject({
+    method:'POST',url:'/api/exams',payload:{name:'Versionierte Klausur',questionCount:7,versions:['A','B']},
+  })).json();
+  window.history.replaceState(null,'',created.editPath);
+  const user=userEvent.setup();
+  const view=render(<StrictMode><App/></StrictMode>);
+  async function chooseVersion(name:string){
+    const input=await screen.findByRole('combobox',{name:'Meine Klausurversion'});
+    input.focus();
+    await user.keyboard('{ArrowDown}');
+    const listboxId=input.getAttribute('aria-controls')!;
+    const dropdown=document.getElementById(listboxId)!;
+    await user.click(within(dropdown).getByText(`Version ${name}`));
+  }
+  await chooseVersion('A');
+  await user.click(screen.getByRole('button',{name:'Frage 3, Leer'}));
+  await chooseVersion('B');
+  await user.click(screen.getByRole('button',{name:'Frage 7, Leer'}));
+  const start=screen.getByRole('button',{name:'Frage 7 bearbeiten'}) as HTMLButtonElement;
+  await waitFor(()=>expect(start.disabled).toBe(false));
+  await user.click(start);
+  const field=await screen.findByRole('textbox',{name:'Fragentext'});
+  await act(async()=>{
+    sockets.at(-1)!.terminate();
+    editor('Fragentext').commands.insertContent('Offline ergänzt');
+  });
+  await screen.findByText(/Verbindung unterbrochen/);
+  await screen.findByText('Gespeichert',{exact:true},{timeout:7000});
+  expect(screen.getByRole('textbox',{name:'Fragentext'})).toBe(field);
+  expect(screen.getByRole('heading',{name:'Frage 07'})).toBeTruthy();
+  view.unmount();
+  const reloaded=render(<StrictMode><App/></StrictMode>);
+  await screen.findByRole('heading',{name:'Frage 07'});
+  await screen.findByRole('textbox',{name:'Fragentext'});
+  expect(editor('Fragentext').getText()).toBe('Offline ergänzt');
+  await chooseVersion('A');
+  await screen.findByRole('heading',{name:'Frage 03'});
+  reloaded.unmount();
+  localStorage.setItem(`examsync:questions:${created.exam.id}`,JSON.stringify({A:8,B:7}));
+  render(<StrictMode><App/></StrictMode>);
+  await screen.findByRole('heading',{name:'Frage 01'});
+},20000);
