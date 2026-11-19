@@ -2,9 +2,12 @@ import { readLinkComparison, readLinkDocument, readOriginalQuestion } from './li
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
-import type { ExamRecord } from './contract.js';
 import type { Version } from '../omc/archive.js';
 import type { Connection, DatabaseHandle } from './database.js';
+
+export interface ExamRecord extends CreateExam {
+  id: string; revision: number; createdAt: string;
+}
 
 export class MissingExam extends Error {}
 export class InvalidPosition extends Error {}

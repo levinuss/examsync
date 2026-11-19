@@ -34,7 +34,7 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
     const changed=()=>{clearTimeout(timer);timer=setTimeout(calculate,120);};
     calculate();doc.on('update',changed);return()=>{clearTimeout(timer);doc.off('update',changed);};
   },[session?.doc,session?.ready,questions,onProgress]);
-  function download(){if(!exported)return;const url=URL.createObjectURL(new Blob([JSON.stringify(exported.archive,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=exported.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function download(){if(!exported)return;const url=URL.createObjectURL(new Blob([JSON.stringify(exported.archive,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=exported.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),10_000);}
   const [removeId,setRemoveId]=useState<string|null>(null);
   const mutation=useMutation({mutationFn:async(operation:{kind:'correct';answerId:string|null}|{kind:'add'}|{kind:'remove';answerId:string})=>{
     if(!question)throw new Error('Frage fehlt.');
