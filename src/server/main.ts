@@ -11,7 +11,18 @@ if (dialect === 'sqlite') mkdirSync(dirname(path), { recursive: true });
 if (dialect === 'postgres' && !process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 const db = dialect === 'sqlite' ? openSqlite(path) : openPostgres(process.env.DATABASE_URL!);
 await migrate(db);
-const app = await createApp(new WorkbookStore(db), { staticRoot: resolve('dist/client'), origin: process.env.APP_ORIGIN, creationOidc: creationOidcFromEnv(process.env) });
+function parseTrustProxy(value: string | undefined): boolean | string {
+  if (!value || value === 'false' || value === '0') return false;
+  if (value === 'true') return true;
+  return value;
+}
+const app = await createApp(new WorkbookStore(db), {
+  staticRoot: resolve('dist/client'),
+  origin: process.env.APP_ORIGIN,
+  creationOidc: creationOidcFromEnv(process.env),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  logger: true,
+});
 app.addHook('onClose', () => db.close());
 const port = Number(process.env.PORT ?? 3000);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void app.close(); });

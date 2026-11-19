@@ -35,21 +35,26 @@ function renderExamHtml(template: string, examName: string | null): string {
   setMeta('property', 'og:description', description);
   return html;
 }
-export async function createApp(store: WorkbookStore, options: { staticRoot?: string; origin?: string; mediaRoot?:string; creationOidc?:CreationOidcOptions } = {}) {
-  const app = Fastify({ bodyLimit: 16 * 1024, logger: false });
+export async function createApp(store: WorkbookStore, options: {
+  staticRoot?: string; origin?: string; mediaRoot?: string;
+  creationOidc?: CreationOidcOptions; trustProxy?: boolean | string | string[]; logger?: boolean;
+} = {}) {
+  const app = Fastify({ bodyLimit: 16 * 1024, logger: options.logger ?? false, trustProxy: options.trustProxy ?? false });
   await app.register(rateLimit, { global: false });
   await app.register(multipart,{limits:{files:1,fields:0,parts:1,fileSize:MAX_IMAGE_BYTES}});
   const media=new PrivateMedia(options.mediaRoot??resolve(process.env.PRIVATE_MEDIA_PATH??'data/media'));
   const collaboration=attachCollaboration(app,store,options.origin);
   app.addHook('onRequest', async (request, reply) => {
-    reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer')
+    const [pathname = ''] = request.url.split('?', 1);
+    const cacheControl = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store';
+    reply.header('Cache-Control', cacheControl).header('Referrer-Policy', 'no-referrer')
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (request.headers.origin && options.origin && request.headers.origin !== options.origin) {
       return reply.code(403).send({ message: 'Diese Herkunft ist nicht erlaubt.' });
     }
   });
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof ZodError) return reply.code(400).send({ message: 'Bitte die Eingaben prüfen.', issues: error.issues.map(i => ({ path: i.path, message: i.message })) });
     if (error instanceof LinkConflict) return reply.code(409).send({ message: error.message });
     if (error instanceof MissingExam) return reply.code(404).send({ message: 'Der Link ist ungültig oder nicht mehr gültig.' });
@@ -57,6 +62,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     if (error instanceof InvalidPosition) return reply.code(400).send({ message: error.message||'Diese Fragenposition gehört nicht zur Klausur.' });
     const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    if (status >= 500) request.log.error({ err: error }, 'Unhandled request error');
     return reply.code(status).send({ message: status === 413 ? (code === 'FST_REQ_FILE_TOO_LARGE' ? 'Ein Bild darf höchstens 8 MB groß sein.' : 'Die Anfrage ist zu groß.') : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
   });
   function access(header: string | undefined): string {
@@ -149,7 +155,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     if(result.status==='conflict')return reply.code(409).send({message:'Die Frage wurde inzwischen geändert. Bitte erneut auswählen.'});
     await collaboration.initialize(id,hash);collaboration.notify(id);return result;
   });
-  app.post('/api/exams/:id/export', async (request,reply) => {
+  app.post('/api/exams/:id/export', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request,reply) => {
     const {id}=params.parse(request.params),hash=access(request.headers.authorization);
     const {version}=z.object({version:versionSchema.optional()}).strict().parse(request.body);
     await store.get(id,hash);

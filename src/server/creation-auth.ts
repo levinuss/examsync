@@ -92,7 +92,7 @@ export function registerCreationAuth(app: FastifyInstance, options?: CreationOid
     stringifySetCookie({ name: loginName, value, secure, httpOnly: true, sameSite: 'lax', path: CALLBACK, maxAge });
 
   app.get('/api/creation-auth', async request => ({ required: true, signedIn: canCreate(request) }));
-  app.get('/api/creation-auth/login', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (_request, reply) => {
+  app.get('/api/creation-auth/login', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
     try {
       const config = await discover();
       const verifier = oidc.randomPKCECodeVerifier();
@@ -107,7 +107,8 @@ export function registerCreationAuth(app: FastifyInstance, options?: CreationOid
       });
       const value = sign(loginName, { verifier, nonce, state, expires: Date.now() + LOGIN_SECONDS * 1000 });
       return reply.header('Set-Cookie', loginCookie(value, LOGIN_SECONDS)).redirect(url.href);
-    } catch {
+    } catch (error) {
+      request.log.warn({ err: error }, 'OIDC login redirect failed');
       return reply.redirect('/?login=failed');
     }
   });
@@ -126,7 +127,8 @@ export function registerCreationAuth(app: FastifyInstance, options?: CreationOid
       return reply.header('Set-Cookie', stringifySetCookie({ name: sessionName, value,
         path: '/', secure, httpOnly: true, sameSite: 'strict', maxAge: SESSION_SECONDS,
       })).redirect('/');
-    } catch {
+    } catch (error) {
+      request.log.warn({ err: error }, 'OIDC callback failed');
       return reply.redirect('/?login=failed');
     }
   });

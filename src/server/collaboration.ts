@@ -123,13 +123,19 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
         const message=z.object({type:z.literal('persist'),requestId:z.string().uuid()}).strict().parse(JSON.parse(payload));
         const revision=await persist(document);
         connection.sendStateless(JSON.stringify({type:'persisted',requestId:message.requestId,revision}));
-      } catch {connection.sendStateless(JSON.stringify({type:'save-failed'}));}
+      } catch (error) {
+        app.log.error({ err: error, document: document.name }, 'Failed to persist document on barrier');
+        connection.sendStateless(JSON.stringify({type:'save-failed'}));
+      }
     },
   });
   const ws=new WebSocketServer({noServer:true,maxPayload:1024*1024,perMessageDeflate:false});
   const upgrade = (request:IncomingMessage,socket:Duplex,head:Buffer) => {
     const expected=origin ?? `http://${request.headers.host}`;
-    if(closing || request.url!=='/collaboration' || request.headers.origin!==expected) {socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
+    if(closing || request.url!=='/collaboration' || request.headers.origin!==expected) {
+      app.log.warn({ origin: request.headers.origin, expected, url: request.url, closing }, 'Rejected WebSocket upgrade');
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;
+    }
     ws.handleUpgrade(request,socket,head,websocket=>{
       const headers=new Headers();
       for(const [key,value] of Object.entries(request.headers)) if(value!==undefined) headers.set(key,Array.isArray(value)?value.join(','):value);
