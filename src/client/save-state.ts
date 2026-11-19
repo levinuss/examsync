@@ -2,7 +2,7 @@
 // acknowledgement must never clear changes made while that save was in flight.
 export class SaveState {
   sequence=0;
-  saved=-1;
+  saved=0;
   private requests=new Map<string,number>();
   change() {this.sequence++;}
   request(id:string) {this.requests.set(id,this.sequence);}

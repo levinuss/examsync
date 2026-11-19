@@ -17,15 +17,33 @@ function parseName(name: string) {
 }
 interface Context { hash: string }
 const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
+const SIZE_SAFETY_MARGIN = 64;
+const docSizes = new WeakMap<Y.Doc, number>();
 
 function applyWithinLimit(document:Y.Doc, update:Uint8Array, origin?:unknown):boolean {
+  let current = docSizes.get(document);
+  if (current === undefined) {
+    current = Y.encodeStateAsUpdate(document).byteLength;
+    docSizes.set(document, current);
+  }
+  if (current + update.byteLength + SIZE_SAFETY_MARGIN <= MAX_DOCUMENT_BYTES) {
+    Y.applyUpdate(document, update, origin);
+    docSizes.set(document, current + update.byteLength);
+    return true;
+  }
   const candidate=new Y.Doc({gc:document.gc});
   try {
-    Y.applyUpdate(candidate,Y.encodeStateAsUpdate(document));
-    Y.applyUpdate(candidate,update);
-    if(Y.encodeStateAsUpdate(candidate).byteLength>MAX_DOCUMENT_BYTES)return false;
+    const existing = Y.encodeStateAsUpdate(document);
+    Y.applyUpdate(candidate, existing);
+    Y.applyUpdate(candidate, update);
+    const nextSize = Y.encodeStateAsUpdate(candidate).byteLength;
+    if(nextSize > MAX_DOCUMENT_BYTES) {
+      docSizes.set(document, existing.byteLength);
+      return false;
+    }
     // Commit synchronously so two connections cannot both pass against stale state.
-    Y.applyUpdate(document,update,origin);
+    Y.applyUpdate(document, update, origin);
+    docSizes.set(document, nextSize);
     return true;
   } finally {candidate.destroy();}
 }
@@ -55,6 +73,7 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
     const result=(tails.get(name) ?? Promise.resolve()).catch(()=>{}).then(async()=>{
       const {examId,generation}=parseName(name);
       const state=Y.encodeStateAsUpdate(document);
+      docSizes.set(document, state.byteLength);
       if (state.byteLength > MAX_DOCUMENT_BYTES) throw new Error('Dokument zu groß.');
       return store.saveDocument(examId,generation,state);
     });
@@ -72,11 +91,9 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
       await store.authorizeDocument(examId,hash,generation);
       return {hash};
     },
-    async beforeHandleMessage({documentName,context,update}) {
+    async beforeHandleMessage({update}) {
       if(closing) throw new Error('Server wird neu gestartet.');
       if(update.byteLength>1024*1024) throw new Error('Dokument zu groß.');
-      const {examId,generation}=parseName(documentName);
-      await store.authorizeDocument(examId,context.hash,generation);
     },
     async beforeSync({type,payload,document,connection}) {
       // SyncStep2 and Update carry document changes. The receiver subsequently
@@ -88,7 +105,9 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
     },
     async onLoadDocument({documentName,document,context}) {
       const {examId,generation}=parseName(documentName);
-      Y.applyUpdate(document,await store.loadDocument(examId,generation));
+      const loaded = await store.loadDocument(examId,generation);
+      Y.applyUpdate(document,loaded);
+      docSizes.set(document, loaded.byteLength);
       const metadata=await store.get(examId,context.hash);initializeFields(document,metadata.questions,metadata.cases);
     },
     async onStoreDocument({document}) {

@@ -57,8 +57,8 @@ export function useCollaboration(examId:string, generation:string, token:string,
           publish();
         },
         onAuthenticationFailed(){revoked=true;online=false;publish();},
-        onSynced({state}) {if(!state)return;ready=true;online=true;refetch();publish();requestSave();},
-        onUnsyncedChanges({number}) {if(number===0){clearTimeout(timer);timer=setTimeout(requestSave,650);}},
+        onSynced({state}) {if(!state)return;ready=true;online=true;refetch();publish();if(saves.pending)requestSave();},
+        onUnsyncedChanges({number}) {if(number===0 && saves.pending){clearTimeout(timer);timer=setTimeout(requestSave,650);}},
         onStateless({payload}) {
           try {const message=JSON.parse(payload);
             if(message.type==='persisted' && typeof message.requestId==='string') {saves.acknowledge(message.requestId);failed=false;publish();}
@@ -66,7 +66,7 @@ export function useCollaboration(examId:string, generation:string, token:string,
             if(message.type==='metadata-changed') refetch();
           } catch {/* Ignore malformed/unknown server messages. */}
         },
-        onAwarenessUpdate({states}) {people=Math.max(1,states.length);publish();},
+        onAwarenessUpdate({states}) {const next=Math.max(1,states.length);if(next!==people){people=next;publish();}},
       });
       provider.attach();
       provider.setAwarenessField('anonymous',true);

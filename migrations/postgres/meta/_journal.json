@@ -29,6 +29,13 @@
       "when": 1795036316783,
       "tag": "0003_version_links",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795098459223,
+      "tag": "0004_fk_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -65,6 +65,13 @@ export class WorkbookStore {
     return this.authorized(id, hash, async (c, exam) => {
       const rows = await c.query('SELECT * FROM placements WHERE exam_id = ? ORDER BY version, question_number', [id]);
       const orders = await c.query('SELECT pa.placement_id, pa.answer_id FROM placement_answers pa JOIN placements p ON p.id = pa.placement_id WHERE p.exam_id = ? ORDER BY pa.position', [id]);
+      const ordersByPlacement = new Map<string, string[]>();
+      for (const order of orders) {
+        const key = String(order.placement_id);
+        const list = ordersByPlacement.get(key);
+        if (list) list.push(String(order.answer_id));
+        else ordersByPlacement.set(key, [String(order.answer_id)]);
+      }
       const questionIds = new Set(rows.map(p => p.question_id));
       return {
         exam,
@@ -72,7 +79,7 @@ export class WorkbookStore {
         questions: (await this.questions(c, id)).filter(q => questionIds.has(q.id)),
         cases: (await c.query('SELECT id, name FROM cases WHERE exam_id = ? ORDER BY id', [id])).map(r => ({id:String(r.id),name:String(r.name)})),
         placements: rows.map((p): PlacementRecord => {
-          const order = orders.filter(o => o.placement_id === p.id).map(o => String(o.answer_id));
+          const order = ordersByPlacement.get(String(p.id)) ?? [];
           return { version: p.version as Version, number: Number(p.question_number), questionId: String(p.question_id),
             ...(order.length ? {answerOrder: order} : {}), ...(p.previous_answer_order !== null ? {canUndoLink: true} : {}),
             ...(p.previous_question_id !== null ? {hasOriginalQuestion: true} : {}) };
@@ -208,13 +215,41 @@ export class WorkbookStore {
       return { questionId, created: true };
     });
   }
-  private async questions(c: Connection, examId: string): Promise<QuestionRecord[]> {
-    const rows = await c.query('SELECT id, type, correct_answer_id, case_id, revision FROM questions WHERE exam_id = ? AND deleted_at IS NULL ORDER BY id', [examId]);
-    const answers = await c.query('SELECT a.id, a.question_id, a.canonical_order FROM answers a JOIN questions q ON a.question_id = q.id WHERE q.exam_id = ? ORDER BY a.canonical_order', [examId]);
-    const images=await c.query('SELECT i.id, i.question_id, i.mime_type, i.size_bytes FROM images i JOIN questions q ON q.id = i.question_id WHERE q.exam_id = ? ORDER BY i.position, i.id',[examId]);
-    return rows.map(q => ({ id: String(q.id), type: q.type as 'mc', correctAnswerId: q.correct_answer_id as string | null, revision: Number(q.revision),caseId:q.case_id as string|null,
-      images:images.filter(i=>i.question_id===q.id).map(i=>({id:String(i.id),mimeType:String(i.mime_type),sizeBytes:Number(i.size_bytes)})),
-      answers: answers.filter(a => a.question_id === q.id).map(a => ({ id: String(a.id), order: Number(a.canonical_order) })) }));
+  private async questions(c: Connection, examId: string, onlyQuestionId?: string): Promise<QuestionRecord[]> {
+    const rows = onlyQuestionId
+      ? await c.query('SELECT id, type, correct_answer_id, case_id, revision FROM questions WHERE exam_id = ? AND id = ? AND deleted_at IS NULL', [examId, onlyQuestionId])
+      : await c.query('SELECT id, type, correct_answer_id, case_id, revision FROM questions WHERE exam_id = ? AND deleted_at IS NULL ORDER BY id', [examId]);
+    const answers = onlyQuestionId
+      ? await c.query('SELECT id, question_id, canonical_order FROM answers WHERE question_id = ? ORDER BY canonical_order', [onlyQuestionId])
+      : await c.query('SELECT a.id, a.question_id, a.canonical_order FROM answers a JOIN questions q ON a.question_id = q.id WHERE q.exam_id = ? ORDER BY a.canonical_order', [examId]);
+    const images = onlyQuestionId
+      ? await c.query('SELECT id, question_id, mime_type, size_bytes FROM images WHERE question_id = ? ORDER BY position, id', [onlyQuestionId])
+      : await c.query('SELECT i.id, i.question_id, i.mime_type, i.size_bytes FROM images i JOIN questions q ON q.id = i.question_id WHERE q.exam_id = ? ORDER BY i.position, i.id', [examId]);
+    const answersByQuestion = new Map<string, { id: string; order: number }[]>();
+    for (const a of answers) {
+      const qid = String(a.question_id);
+      const list = answersByQuestion.get(qid);
+      const entry = { id: String(a.id), order: Number(a.canonical_order) };
+      if (list) list.push(entry);
+      else answersByQuestion.set(qid, [entry]);
+    }
+    const imagesByQuestion = new Map<string, ImageRecord[]>();
+    for (const i of images) {
+      const qid = String(i.question_id);
+      const list = imagesByQuestion.get(qid);
+      const entry = { id: String(i.id), mimeType: String(i.mime_type), sizeBytes: Number(i.size_bytes) };
+      if (list) list.push(entry);
+      else imagesByQuestion.set(qid, [entry]);
+    }
+    return rows.map(q => {
+      const qid = String(q.id);
+      return {
+        id: qid, type: q.type as 'mc', correctAnswerId: q.correct_answer_id as string | null,
+        revision: Number(q.revision), caseId: q.case_id as string | null,
+        images: imagesByQuestion.get(qid) ?? [],
+        answers: answersByQuestion.get(qid) ?? [],
+      };
+    });
   }
   async authorizeDocument(id: string, hash: string, generation: string) {
     return this.authorized(id, hash, async c => {
@@ -241,7 +276,7 @@ export class WorkbookStore {
     return this.authorized(id, hash, async c => {
       await lockExam(c, this.db.dialect, id);
       if (this.db.dialect === 'postgres') await c.query('SELECT id FROM questions WHERE id = ? AND exam_id = ? FOR UPDATE', [questionId, id]);
-      const current = (await this.questions(c, id)).find(q => q.id === questionId);
+      const current = (await this.questions(c, id, questionId))[0];
       if (!current || !(await c.query('SELECT id FROM placements WHERE question_id = ?', [questionId])).length) throw new MissingExam();
       if (current.revision !== expectedRevision) return {status:'conflict' as const, current};
       if (operation.kind !== 'add' && operation.answerId !== null && !current.answers.some(a => a.id === operation.answerId)) throw new InvalidPosition();
@@ -262,7 +297,7 @@ export class WorkbookStore {
         await c.query('UPDATE questions SET revision = revision + 1 WHERE id = ?', [questionId]);
       }
       await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
-      return {status:'updated' as const, value:(await this.questions(c,id)).find(q => q.id === questionId)!};
+      return {status:'updated' as const, value:(await this.questions(c, id, questionId))[0]!};
     });
   }
 

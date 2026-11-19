@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { sqliteTable, text, integer, check, unique, foreignKey, blob } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, check, unique, foreignKey, blob, index } from 'drizzle-orm/sqlite-core';
 type Constraint = ReturnType<typeof check> | ReturnType<ReturnType<typeof unique>['on']> | ReturnType<typeof foreignKey>;
 
 export const exams = sqliteTable('exams', {
@@ -49,6 +49,7 @@ export const placements = sqliteTable('placements', {
   check('placement_number_positive', sql`${t.questionNumber} > 0`),
   foreignKey({ columns: [t.examId, t.version], foreignColumns: [versions.examId, versions.version] }),
   foreignKey({ columns: [t.examId, t.questionId], foreignColumns: [questions.examId, questions.id] }),
+  index('placements_question_id').on(t.questionId),
 ]);
 
 // Empty means canonical order; overrides must be complete permutations in the transaction layer.
@@ -60,6 +61,8 @@ export const placementAnswers = sqliteTable('placement_answers', {
   check('placement_answer_nonnegative', sql`${t.position} >= 0`),
   foreignKey({ columns: [t.placementId, t.questionId], foreignColumns: [placements.id, placements.questionId] }),
   foreignKey({ columns: [t.questionId, t.answerId], foreignColumns: [answers.questionId, answers.id] }),
+  index('placement_answers_question_id').on(t.questionId),
+  index('placement_answers_answer_id').on(t.answerId),
 ]);
 
 export const images = sqliteTable('images', {
@@ -68,7 +71,8 @@ export const images = sqliteTable('images', {
   sizeBytes: integer('size_bytes').notNull(), position: integer('position').notNull(),
 }, t => [check('image_size_positive', sql`${t.sizeBytes} > 0`),
   check('image_position_nonnegative', sql`${t.position} >= 0`),
-  check('image_raster', sql`${t.mimeType} IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')`)]);
+  check('image_raster', sql`${t.mimeType} IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')`),
+  index('images_question_id').on(t.questionId)]);
 
 // No HTML columns: rich text is owned exclusively by the binary Yjs document.
 export const documents = sqliteTable('documents', {

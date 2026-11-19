@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
+import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router';
 import { MantineProvider, ActionIcon, Button, TextInput, NumberInput, Radio, Checkbox, Group, Stack, Alert, Modal, Select, Badge, Drawer, Progress, SegmentedControl, Accordion, Skeleton, createTheme } from '@mantine/core';
 import { BookOpen, ArrowRight, Share2, HelpCircle, Check, ChevronLeft, ChevronRight, ArrowUpRight, List, Download, Link2, FileCheck2, Users, CircleDashed } from 'lucide-react';
@@ -101,6 +101,16 @@ function Workbook({id}:{id:string}) {
   useEffect(()=>{if(query.data)remember({name:query.data.exam.name,editPath});},[query.data?.exam.name,editPath]);
   useEffect(()=>{if(!query.data)return;document.title=`${query.data.exam.name} · ExamSync`;return()=>{document.title='ExamSync · Gemeinsam rekonstruieren';};},[query.data?.exam.name]);
   async function copy(value:string){try{await navigator.clipboard.writeText(value);setCopied('Link kopiert. Du kannst ihn jetzt weitergeben.');}catch{setCopied('Bitte den Link im Feld auswählen und manuell kopieren.');}}
+  const placementsByPosition = useMemo(() => {
+    const map = new Map<string, PlacementRecord>();
+    for (const p of query.data?.placements ?? []) map.set(`${p.version}/${p.number}`, p);
+    return map;
+  }, [query.data?.placements]);
+  const questionsById = useMemo(() => {
+    const map = new Map<string, QuestionRecord>();
+    for (const q of query.data?.questions ?? []) map.set(q.id, q);
+    return map;
+  }, [query.data?.questions]);
   if(!token)return <main className="message-page"><Brand/><h1>Der Bearbeitungslink fehlt.</h1><p>Öffne den vollständigen Link aus eurer Gruppe. Der Teil nach dem Zeichen # gehört dazu.</p><Button component={Link} to="/">Zur Startseite</Button></main>;
   if(query.isPending)return <main className="message-page"><Brand/><p role="status">Klausur wird geladen …</p><Skeleton height={60} mt="lg"/><Skeleton height={240} mt="lg"/></main>;
   if(query.error && !query.data)return <main className="message-page"><Brand/><h1>Die Klausur ist gerade nicht erreichbar.</h1><Failure error={query.error}/><Button mt="lg" onClick={()=>query.refetch()}>Erneut versuchen</Button><p><Link to="/">Zur Startseite</Link></p></main>;
@@ -108,10 +118,10 @@ function Workbook({id}:{id:string}) {
   const lastQuestion=effectiveVersion ? lastQuestions[effectiveVersion] : undefined;
   const selected=typeof lastQuestion==='number' && Number.isInteger(lastQuestion) &&
     lastQuestion>=1 && lastQuestion<=exam.questionCount ? lastQuestion : 1;
-  const position=(n:number)=>placements.find(p=>p.version===effectiveVersion && p.number===n);
+  const position=(n:number)=>effectiveVersion ? placementsByPosition.get(`${effectiveVersion}/${n}`) : undefined;
   const progress=(n:number):QuestionProgress=>{const p=position(n);return p?statuses[p.questionId]??'empty':'empty';};
   const complete=Array.from({length:exam.questionCount},(_,i)=>progress(i+1)).filter(p=>p==='complete').length;
-  const active=questions.find(q=>q.id===position(selected)?.questionId);
+  const active=position(selected) ? questionsById.get(position(selected)!.questionId) : undefined;
   function selectQuestion(number:number){
     if(!effectiveVersion)return;
     scrollAfterNavigation.current=true;

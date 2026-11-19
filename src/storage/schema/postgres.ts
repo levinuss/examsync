@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { pgTable, text, integer, check, unique, foreignKey, boolean, customType } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, check, unique, foreignKey, boolean, customType, index } from 'drizzle-orm/pg-core';
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 type Constraint = ReturnType<typeof check> | ReturnType<ReturnType<typeof unique>['on']> | ReturnType<typeof foreignKey>;
 
@@ -50,6 +50,7 @@ export const placements = pgTable('placements', {
   check('placement_number_positive', sql`${t.questionNumber} > 0`),
   foreignKey({ columns: [t.examId, t.version], foreignColumns: [versions.examId, versions.version] }),
   foreignKey({ columns: [t.examId, t.questionId], foreignColumns: [questions.examId, questions.id] }),
+  index('placements_question_id').on(t.questionId),
 ]);
 
 // Empty means canonical order; overrides must be complete permutations in the transaction layer.
@@ -61,6 +62,8 @@ export const placementAnswers = pgTable('placement_answers', {
   check('placement_answer_nonnegative', sql`${t.position} >= 0`),
   foreignKey({ columns: [t.placementId, t.questionId], foreignColumns: [placements.id, placements.questionId] }),
   foreignKey({ columns: [t.questionId, t.answerId], foreignColumns: [answers.questionId, answers.id] }),
+  index('placement_answers_question_id').on(t.questionId),
+  index('placement_answers_answer_id').on(t.answerId),
 ]);
 
 export const images = pgTable('images', {
@@ -69,7 +72,8 @@ export const images = pgTable('images', {
   sizeBytes: integer('size_bytes').notNull(), position: integer('position').notNull(),
 }, t => [check('image_size_positive', sql`${t.sizeBytes} > 0`),
   check('image_position_nonnegative', sql`${t.position} >= 0`),
-  check('image_raster', sql`${t.mimeType} IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')`)]);
+  check('image_raster', sql`${t.mimeType} IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')`),
+  index('images_question_id').on(t.questionId)]);
 
 // No HTML columns: rich text is owned exclusively by the binary Yjs document.
 export const documents = pgTable('documents', {
