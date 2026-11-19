@@ -66,7 +66,7 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
     : question?.answers ?? [];
   return <><SaveStatus session={session}/>{mutation.error&&<Alert color="red" role="alert">{mutation.error.message}</Alert>}
     {versions.length>1&&session?.ready&&<VersionLinks
-      key={`${position.version}/${position.number}/${placement?.questionId ?? ''}`}
+      key={`${position.version}/${position.number}`}
       examId={examId} token={token} position={position} placements={placements} session={session}
       disabled={structuralDisabled} refresh={refresh} onPendingChange={onPendingChange}/>}
     {question&&session?.ready&&<div className="question-fields" onKeyDown={navigateTextFields}

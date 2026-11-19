@@ -10,11 +10,49 @@ async function readPosition(c: Connection, examId: string, position: Position) {
     'SELECT p.id, q.id AS question_id, q.revision, q.correct_answer_id, q.case_id, k.name AS case_name FROM placements p JOIN questions q ON q.id = p.question_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
     [examId, position.version, position.number]))[0];
   if (!row) return null;
+  return readQuestion(c, row);
+}
+
+async function readQuestion(c: Connection, row: Record<string, unknown>, previousOrder?: string[]) {
   const answers = await c.query(
     'SELECT a.id FROM answers a LEFT JOIN placement_answers pa ON pa.placement_id = ? AND pa.answer_id = a.id WHERE a.question_id = ? ORDER BY COALESCE(pa.position, a.canonical_order)',
     [row.id, row.question_id]);
   const images = await c.query('SELECT id FROM images WHERE question_id = ? ORDER BY position, id', [row.question_id]);
-  return { row, answers, imageIds: images.map(image => String(image.id)) };
+  const orderedAnswers = previousOrder?.length ? previousOrder.map(id => ({id})) : answers;
+  return { row, answers: orderedAnswers, imageIds: images.map(image => String(image.id)) };
+}
+
+function describe(entry: Awaited<ReturnType<typeof readQuestion>>, doc: Y.Doc) {
+  const fields: string[] = [];
+  function text(entity: 'question'|'answer'|'case', id: string, field: 'text'|'hint'|'comment') {
+    const name = fragmentName(entity, id, field);
+    fields.push(doc.share.has(name) ? doc.getXmlFragment(name).toString() : '');
+    return fieldText(doc, name);
+  }
+  const questionId = String(entry.row.question_id);
+  const question = {
+    questionId, stem: text('question',questionId,'text'), hint: text('question',questionId,'hint'),
+    explanation: text('question',questionId,'comment'),
+    caseText: entry.row.case_id ? text('case',String(entry.row.case_id),'text') : '',
+    caseName: entry.row.case_name as string | null,
+    imageIds: entry.imageIds,
+    answers: entry.answers.map(({id}) => ({
+      id: String(id), text: text('answer',String(id),'text'), hint: text('answer',String(id),'hint'),
+      correct: id === entry.row.correct_answer_id,
+    })),
+  };
+  return {question, fields};
+}
+
+export async function readOriginalQuestion(c: Connection, examId: string, position: Position) {
+  const row = (await c.query(
+    'SELECT q.id AS question_id, q.correct_answer_id, q.case_id, k.name AS case_name, p.previous_answer_order FROM placements p JOIN questions q ON q.id = p.previous_question_id AND q.exam_id = p.exam_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
+    [examId, position.version, position.number]))[0];
+  if (!row) return null;
+  const entry = await readQuestion(c, {...row, id: null}, JSON.parse(String(row.previous_answer_order)));
+  const doc = await readLinkDocument(c, examId);
+  try { return describe(entry, doc).question; }
+  finally { doc.destroy(); }
 }
 
 // The exam lock (confirmation) or repeatable-read transaction (preview) keeps
@@ -25,26 +63,9 @@ export async function readLinkComparison(c: Connection, examId: string, position
   return (doc: Y.Doc) => {
     const signatures: string[] = [];
     const questions = rows.map((entry, i) => {
-      const fields: string[] = [];
-      function text(entity: 'question'|'answer'|'case', id: string, field: 'text'|'hint'|'comment') {
-        const name = fragmentName(entity, id, field);
-        fields.push(doc.share.has(name) ? doc.getXmlFragment(name).toString() : '');
-        return fieldText(doc, name);
-      }
-      const questionId = String(entry?.row.question_id);
-      const question = entry && {
-        questionId, stem: text('question',questionId,'text'), hint: text('question',questionId,'hint'),
-        explanation: text('question',questionId,'comment'),
-        caseText: entry.row.case_id ? text('case',String(entry.row.case_id),'text') : '',
-        caseName: entry.row.case_name as string | undefined,
-        imageIds: entry.imageIds,
-        answers: entry.answers.map(({id}) => ({
-          id: String(id), text: text('answer',String(id),'text'), hint: text('answer',String(id),'hint'),
-          correct: id === entry.row.correct_answer_id,
-        })),
-      };
-      signatures.push(JSON.stringify([positions[i]!.version,positions[i]!.number,entry,fields]));
-      return question;
+      const described = entry ? describe(entry, doc) : null;
+      signatures.push(JSON.stringify([positions[i]!.version,positions[i]!.number,entry,described?.fields ?? []]));
+      return described?.question;
     });
     // Either question may be selected as the one to keep.
     const fingerprint = createHash('sha256').update(JSON.stringify(signatures.sort())).digest('hex');

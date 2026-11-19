@@ -216,7 +216,7 @@ it('shows sign-in in place of the creation form when OIDC is required',async()=>
   expect(screen.queryByRole('textbox',{name:'Klausurname'})).toBeNull();
 });
 
-it('compares duplicate stems and keeps the correct answer under the selected version letter',async()=>{
+it('links duplicate questions in the shared answer order and keeps the replaced question available',async()=>{
   const created=(await server.inject({method:'POST',url:'/api/exams',payload:{name:'Doppelte Fragen',questionCount:3,versions:['A','B']}})).json();
   const url=`/api/exams/${created.exam.id}`;
   const headers={authorization:`Bearer ${created.editPath.split('#')[1]}`};
@@ -258,14 +258,22 @@ it('compares duplicate stems and keeps the correct answer under the selected ver
   expect(screen.queryByText('Mögliches Duplikat in A/1')).toBeNull();
   await user.click(screen.getByRole('button',{name:'Mit anderer Version verknüpfen'}));
   const modal=within(await screen.findByRole('dialog',{name:'Fragen verknüpfen'}));
-  expect(modal.queryByRole('option',{name:'A/3'})).toBeNull();
+  expect(modal.queryByRole('option',{name:'Version A · Frage 3'})).toBeNull();
   await user.selectOptions(modal.getByLabelText('Frage aus anderer Version'),'A/1');
   await user.click(modal.getByRole('button',{name:'Fragen vergleichen'}));
-  expect((await modal.findByRole('button',{name:'Gemeinsame Frage verknüpfen'}) as HTMLButtonElement).disabled).toBe(true);
-  await user.click(modal.getByRole('radio',{name:'A/1'}));
-  expect((modal.getByLabelText('Antwort D auf Bogen B') as HTMLSelectElement).value).toBe(answerIds(a)[1]);
-  await user.click(modal.getByRole('button',{name:'Gemeinsame Frage verknüpfen'}));
+  expect((await modal.findByRole('button',{name:'Fragen verknüpfen'}) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(modal.getByRole('radio',{name:'A/1 behalten'}));
+  expect(modal.queryByLabelText('Antwort D auf Bogen B')).toBeNull();
+  await user.click(modal.getByRole('button',{name:'Fragen verknüpfen'}));
   await screen.findByText(/Gemeinsame Frage mit A\/1/);
-  expect((screen.getByRole('radio',{name:'Antwort D als richtig markieren'}) as HTMLInputElement).checked).toBe(true);
-  expect(editor('Antwort D – Text').getText()).toBe('Option 2');
+  expect((screen.getByRole('radio',{name:'Antwort B als richtig markieren'}) as HTMLInputElement).checked).toBe(true);
+  expect(editor('Antwort B – Text').getText()).toBe('Option 2');
+  const reference=within(await screen.findByRole('region',{name:'Frühere Fassung'}));
+  await reference.findByText('Option 2');
+  expect(reference.getAllByRole('listitem').map(item=>item.textContent))
+    .toEqual(['Option 1','Option 3','Option 4','Option 2','Option 5']);
+  await user.click(reference.getByRole('button',{name:'Vorlage schließen'}));
+  expect(screen.queryByRole('region',{name:'Frühere Fassung'})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'Frühere Fassung B/2 ansehen'}));
+  expect(await screen.findByRole('region',{name:'Frühere Fassung'})).toBeTruthy();
 },20000);

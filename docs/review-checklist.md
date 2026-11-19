@@ -21,8 +21,8 @@ Tailscale network). Refresh existing tabs to load the latest build.
    keyboard opening/closing, and briefly interrupted connectivity.
 
 10. Link an empty position to another version, then compare two filled positions
-    with the same stem. Change the answer mapping so the right answer appears
-    under different letters. Check both version exports and the combined export.
+    with the same stem. Choose which question to keep and open the earlier version for reference. Check
+    the correct answer in both version exports and the combined export.
     Undo the link on the replaced position and verify its original content returns.
 
 ## Verified automatically

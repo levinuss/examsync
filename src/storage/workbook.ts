@@ -1,4 +1,4 @@
-import { readLinkComparison, readLinkDocument } from './link-comparison.js';
+import { readLinkComparison, readLinkDocument, readOriginalQuestion } from './link-comparison.js';
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
@@ -22,7 +22,7 @@ export interface QuestionRecord {
   answers: { id: string; order: number }[];
   caseId?:string|null; images?:ImageRecord[];
 }
-export interface PlacementRecord extends Position { questionId: string; answerOrder?: string[]; canUndoLink?: boolean }
+export interface PlacementRecord extends Position { questionId: string; answerOrder?: string[]; canUndoLink?: boolean; hasOriginalQuestion?: boolean }
 async function readExam(c: Connection, examId: string): Promise<ExamRecord> {
   const r = (await c.query('SELECT id, name, exam_at, question_count, has_cases, revision, created_at FROM exams WHERE id = ? AND deleted_at IS NULL', [examId]))[0];
   if (!r) throw new MissingExam();
@@ -74,7 +74,8 @@ export class WorkbookStore {
         placements: rows.map((p): PlacementRecord => {
           const order = orders.filter(o => o.placement_id === p.id).map(o => String(o.answer_id));
           return { version: p.version as Version, number: Number(p.question_number), questionId: String(p.question_id),
-            ...(order.length ? {answerOrder: order} : {}), ...(p.previous_answer_order !== null ? {canUndoLink: true} : {}) };
+            ...(order.length ? {answerOrder: order} : {}), ...(p.previous_answer_order !== null ? {canUndoLink: true} : {}),
+            ...(p.previous_question_id !== null ? {hasOriginalQuestion: true} : {}) };
         }),
       };
     }, true);
@@ -97,7 +98,15 @@ export class WorkbookStore {
     }, true);
   }
 
-  async linkPosition(id: string, hash: string, position: Position, source: Position, answerOrder: string[],
+  async originalLinkedQuestion(id: string, hash: string, position: Position) {
+    return this.authorized(id, hash, async c => {
+      const question = await readOriginalQuestion(c, id, position);
+      if (!question) throw new LinkConflict('An dieser Position ist keine frühere Frage verfügbar.');
+      return question;
+    }, true);
+  }
+
+  async linkPosition(id: string, hash: string, position: Position, source: Position, answerOrder: string[] | undefined,
     fingerprint: string, liveDocument: () => Y.Doc | undefined) {
     return this.authorized(id, hash, async (c, exam) => {
       try {
@@ -112,10 +121,14 @@ export class WorkbookStore {
       const questionId = String(original.question_id);
       const sameVersion = await c.query('SELECT id FROM placements WHERE exam_id = ? AND version = ? AND question_id = ?', [id, position.version, questionId]);
       if (sameVersion.length) throw new LinkConflict('Diese Frage ist in dieser Version schon verknüpft.');
-      const answers = await c.query('SELECT id FROM answers WHERE question_id = ?', [questionId]);
-      const answerIds = new Set(answers.map(a => a.id));
-      if (answerOrder.length !== answerIds.size || new Set(answerOrder).size !== answerIds.size ||
-        answerOrder.some(answer => !answerIds.has(answer))) throw new LinkConflict('Die Antwortmöglichkeiten haben sich geändert. Bitte erneut vergleichen.');
+      if (answerOrder) {
+        const answers = await c.query('SELECT id FROM answers WHERE question_id = ?', [questionId]);
+        const answerIds = new Set(answers.map(a => a.id));
+        if (answerOrder.length !== answerIds.size || new Set(answerOrder).size !== answerIds.size ||
+          answerOrder.some(answer => !answerIds.has(answer))) {
+          throw new LinkConflict('Die Antwortmöglichkeiten haben sich geändert. Bitte erneut vergleichen.');
+        }
+      }
       if (target) {
         const aliases = await c.query('SELECT id FROM placements WHERE exam_id = ? AND question_id = ?', [id, target.question_id]);
         if (target.previous_answer_order !== null || aliases.length !== 1) {
@@ -143,7 +156,7 @@ export class WorkbookStore {
           await c.query('INSERT INTO placements (id, exam_id, version, question_number, question_id, previous_answer_order) VALUES (?, ?, ?, ?, ?, ?)',
             [placementId, id, position.version, position.number, questionId, savedOrder]);
         }
-        await this.writePlacementOrder(c, placementId, questionId, answerOrder);
+        if (answerOrder) await this.writePlacementOrder(c, placementId, questionId, answerOrder);
         await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
         checkFingerprint();
         return { questionId };

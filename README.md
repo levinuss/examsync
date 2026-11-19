@@ -100,8 +100,9 @@ archive import are outside scope. Upstream archive fixtures still exercise the O
 format, including card content; the fixture converter lives only in tests.
 
 In an exam with multiple versions, use **Mit anderer Version verknüpfen** to
-compare two positions. Choose the question to share and match its answers to
-the letters on the other paper. Edits then appear in both versions. Use
+compare two positions. Choose the question to share. New links use the shared
+question’s answer order. Edits then appear in both versions. Use
+**Frühere Fassung ansehen** to look up and copy details from the replaced question. Use
 **Verknüpfung lösen** on the linked position to restore its previous question
 or empty slot. Matching question stems are suggested after normalizing case
 and whitespace. Dismissals are saved in the current browser.

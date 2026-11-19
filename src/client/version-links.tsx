@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Group, Modal, NativeSelect, Radio, Stack } from '@mantine/core';
-import { useMutation } from '@tanstack/react-query';
+import { useMediaQuery } from '@mantine/hooks';
+import { Link2, History, Check, RefreshCw } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { fragmentName } from '../domain/exam.js';
 import { fieldText, normalizeStem } from '../domain/question-text.js';
-import type { WorkbookStore } from '../storage/workbook.js';
-import type { PlacementRecord, Position } from '../storage/workbook.js';
+import type { WorkbookStore, PlacementRecord, Position } from '../storage/workbook.js';
 import { readLocal, saveLocal } from './local.js';
 import { PrivateImage } from './question-images.js';
 import type { Session } from './use-collaboration.js';
@@ -12,24 +13,33 @@ import type { Session } from './use-collaboration.js';
 type LinkPreview = Awaited<ReturnType<WorkbookStore['previewLink']>>;
 
 const positionLabel = ({version, number}: Position) => `${version}/${number}`;
-const letter = (index: number) => String.fromCharCode(65 + index);
+type OriginalQuestion = Awaited<ReturnType<WorkbookStore['originalLinkedQuestion']>>;
+type LinkOperation = {kind:'link'; position: Position; source: Position; fingerprint: string} |
+  {kind:'undo'; position: Position; questionId: string};
 
-function QuestionComparison({question, position, examId, token}: {
-  question: LinkPreview['current']; position: Position; examId: string; token: string;
+function QuestionComparison({question, position, examId, token, choice, selected}: {
+  question: OriginalQuestion | null; position: Position; examId: string; token: string;
+  choice?: React.ReactNode; selected?: boolean;
 }) {
-  return <section>
-    <h3>{positionLabel(position)}</h3>
-    {question ? <>
-      <p>{question.stem || 'Fragentext fehlt'}</p>
-      <ol type="A">{question.answers.map(answer => <li key={answer.id}>
-        {answer.text || 'Leer'} {answer.correct && <strong>(Richtig)</strong>}
-        {answer.hint && <div className="muted">Antworthinweis: {answer.hint}</div>}
-      </li>)}</ol>
-      {question.hint && <p>Fragenhinweis: {question.hint}</p>}
-      {question.explanation && <p>Erklärung: {question.explanation}</p>}
-      {question.caseName && <p><strong>{question.caseName}</strong> {question.caseText}</p>}
+  return <section className="link-question" data-selected={selected || undefined}>
+    <header>
+      <h3>Version {position.version} · Frage {position.number}</h3>
+      {choice}
+    </header>
+    {question ? <div className="link-question-content">
+      <p className="link-question-stem">{question.stem || 'Fragentext fehlt'}</p>
+      {question.answers.some(answer => answer.text || answer.hint || answer.correct) && <ul className="link-answer-list">
+        {question.answers.filter(answer => answer.text || answer.hint || answer.correct).map(answer => <li key={answer.id}>
+          <span>{answer.text || 'Ohne Antworttext'}</span>
+          {answer.correct && <span className="link-correct"><Check size={13} aria-hidden="true"/> Richtig</span>}
+          {answer.hint && <p className="muted">{answer.hint}</p>}
+        </li>)}
+      </ul>}
+      {question.hint && <p><strong>Fragenhinweis</strong><br/>{question.hint}</p>}
+      {question.explanation && <p><strong>Erklärung</strong><br/>{question.explanation}</p>}
+      {question.caseName && <p><strong>{question.caseName}</strong><br/>{question.caseText}</p>}
       {question.imageIds.map(id => <PrivateImage key={id} examId={examId} token={token} image={{id}}/>)}
-    </> : <p>Diese Position ist noch leer.</p>}
+    </div> : <p className="link-question-content muted">Für diese Nummer wurde noch keine Frage erfasst.</p>}
   </section>;
 }
 
@@ -37,6 +47,7 @@ export function VersionLinks({examId, token, position, placements, session, disa
   examId: string; token: string; position: Position; placements: PlacementRecord[];
   session: Session; disabled: boolean; refresh: () => void; onPendingChange: (delta: number) => void;
 }) {
+  const narrow = useMediaQuery('(max-width: 650px)');
   const current = placements.find(item => positionLabel(item) === positionLabel(position));
   const placedInVersion = new Set(placements.filter(item => item.version === position.version).map(item => item.questionId));
   const candidates = placements.filter(item => !placedInVersion.has(item.questionId));
@@ -48,7 +59,10 @@ export function VersionLinks({examId, token, position, placements, session, disa
   const [undoOpen, setUndoOpen] = useState(false);
   const [selection, setSelection] = useState('');
   const [keepCurrent, setKeepCurrent] = useState<boolean | null>(null);
-  const [answerOrder, setAnswerOrder] = useState<string[]>([]);
+  const [reference, setReference] = useState<Position | null>(null);
+  const originals = [current, ...peers].filter(item=>item?.hasOriginalQuestion);
+  const activeReference = reference && originals.some(item=>item && positionLabel(item) === positionLabel(reference))
+    ? reference : null;
 
   useEffect(() => {
     if (!current) return;
@@ -78,36 +92,32 @@ export function VersionLinks({examId, token, position, placements, session, disa
     return result;
   }
 
-  function chooseOrder(preview: LinkPreview, keep: boolean) {
-    const canonical = keep ? preview.current! : preview.candidate;
-    const replaced = keep ? preview.candidate : preview.current;
-    const guessed = replaced?.answers.map(answer => {
-      const text = normalizeStem(answer.text);
-      const matches = text ? canonical.answers.filter(option => normalizeStem(option.text) === text) : [];
-      return matches.length === 1 ? matches[0]!.id : undefined;
-    });
-    setAnswerOrder(guessed && guessed.length === canonical.answers.length &&
-      guessed.every((id): id is string => id !== undefined) && new Set(guessed).size === guessed.length
-      ? guessed : canonical.answers.map(answer => answer.id));
-  }
+  const original = useQuery({
+    queryKey: ['original-linked-question',examId,token,activeReference,current?.questionId],
+    queryFn: () => request<OriginalQuestion>('/original', activeReference!),
+    enabled: activeReference !== null,
+    retry: false,
+  });
 
   const preview = useMutation({
     mutationFn: ({version, number}: Position) => request<LinkPreview>('/preview', {position, source: {version, number}}),
-    onSuccess: result => {
-      setKeepCurrent(result.current ? null : false);
-      if (!result.current) chooseOrder(result, false);
-    },
+    onSuccess: result => setKeepCurrent(result.current ? null : false),
   });
   const save = useMutation({
-    mutationFn: (operation: object) => request('', operation),
+    mutationFn: (operation: LinkOperation) => request('', operation),
     onMutate: () => onPendingChange(1),
     onSettled: () => onPendingChange(-1),
-    onSuccess: () => { setOpened(false); setUndoOpen(false); refresh(); },
+    onSuccess: (_result, operation) => {
+      setReference(operation.kind === 'link' && preview.data?.current ? operation.position : null);
+      setOpened(false);
+      setUndoOpen(false);
+      refresh();
+    },
     onError: refresh,
   });
   const source = candidates.find(item => positionLabel(item) === selection);
   const comparison = preview.data;
-  const canonical = keepCurrent === null ? null : keepCurrent ? comparison?.current : comparison?.candidate;
+  const sourceIsShared = source && placements.some(item => item.questionId === source.questionId && item.version !== source.version);
   const pair = (candidate: PlacementRecord) => [current?.questionId, candidate.questionId].sort().join(':');
   const suggestions = current && !peers.length ? candidates.filter((candidate, index) =>
     matches.includes(candidate.questionId) && !dismissed.includes(pair(candidate)) &&
@@ -120,6 +130,12 @@ export function VersionLinks({examId, token, position, placements, session, disa
     setOpened(true);
     if (source) preview.mutate(source);
   }
+  function compareSelected() {
+    if (!source) return;
+    save.reset();
+    preview.mutate(source);
+  }
+
   function dismiss(candidate: PlacementRecord) {
     const next = [...dismissed, pair(candidate)];
     setDismissed(next);
@@ -131,53 +147,77 @@ export function VersionLinks({examId, token, position, placements, session, disa
   return <div className="version-links">
     {peers.length > 0 && <p className="muted">Gemeinsame Frage mit {peers.map(positionLabel).join(', ')}. Änderungen gelten für alle verknüpften Positionen.</p>}
     {candidates.length > 0 && !peers.length &&
-      <Button variant="subtle" disabled={!ready} onClick={() => open()}>Mit anderer Version verknüpfen</Button>}
-    {current?.canUndoLink && <Button variant="subtle" disabled={!ready} onClick={() => { save.reset(); setUndoOpen(true); }}>Verknüpfung lösen</Button>}
+      <Button className="link-start" variant="light" leftSection={<Link2 size={18}/>} disabled={!ready} onClick={() => open()}>Mit anderer Version verknüpfen</Button>}
+    {(originals.length > 0 || current?.canUndoLink) && <Group gap="xs">
+      {originals.map(item=>item && positionLabel(item) !== (activeReference && positionLabel(activeReference)) &&
+        <Button key={positionLabel(item)} variant="light" leftSection={<History size={16}/>}
+          onClick={()=>setReference({version:item.version,number:item.number})}>Frühere Fassung {positionLabel(item)} ansehen</Button>)}
+      {current?.canUndoLink && <Button variant="subtle" disabled={!ready} onClick={() => { save.reset(); setUndoOpen(true); }}>Verknüpfung lösen</Button>}
+    </Group>}
     {suggestions.map(candidate => <Alert key={candidate.questionId} title={`Mögliches Duplikat in ${positionLabel(candidate)}`}>
       <Group gap="xs">
         <Button size="xs" disabled={!ready} onClick={() => open(candidate)}>Vergleichen</Button>
         <Button size="xs" variant="subtle" onClick={() => dismiss(candidate)}>Ausblenden</Button>
       </Group>
     </Alert>)}
-    <Modal opened={opened} onClose={() => { if (!busy) setOpened(false); }} title="Fragen verknüpfen" size="lg">
-      <Stack>
-        <NativeSelect label="Frage aus anderer Version" disabled={busy} value={selection}
-          data={[{value: '', label: 'Auswählen …'}, ...candidates.map(item => ({value: positionLabel(item), label: positionLabel(item)}))]}
-          onChange={event => { setSelection(event.currentTarget.value); preview.reset(); save.reset(); }}/>
-        <Button variant="light" disabled={!source || !ready || busy} onClick={() => { if (source) { save.reset(); preview.mutate(source); } }}>Fragen vergleichen</Button>
+    <Modal opened={opened} onClose={() => { if (!busy) setOpened(false); }} title="Fragen verknüpfen"
+      closeButtonProps={{'aria-label':'Vergleich schließen'}} size="lg" fullScreen={narrow}
+      classNames={{header:'link-modal-header',close:'link-modal-close'}}>
+      <Stack gap="lg">
+        <div className="link-picker">
+          <NativeSelect label="Frage aus anderer Version" disabled={busy} value={selection}
+            data={[{value: '', label: 'Auswählen …'}, ...candidates.map(item => ({
+              value: positionLabel(item), label: `Version ${item.version} · Frage ${item.number}`,
+            }))]}
+            onChange={event => { setSelection(event.currentTarget.value); preview.reset(); save.reset(); }}/>
+          <Button variant="default" disabled={!source || !ready || save.isPending} loading={preview.isPending}
+            onClick={compareSelected}>Fragen vergleichen</Button>
+        </div>
         {preview.error && <Alert color="red" role="alert">{preview.error.message}</Alert>}
+        {save.error && (!comparison || !source) && <Alert color="red" role="alert">{save.error.message}</Alert>}
         {comparison && source && <>
-          <div className="link-comparison">
-            <QuestionComparison question={comparison.current} position={position} examId={examId} token={token}/>
-            <QuestionComparison question={comparison.candidate} position={source} examId={examId} token={token}/>
+          {comparison.current && <p className="link-keep-note muted">Die andere Fassung bleibt zum Nachschlagen und Kopieren verfügbar.</p>}
+          <Radio.Group label={comparison.current ? 'Welche Fassung soll gemeinsam bearbeitet werden?' : undefined}
+            value={keepCurrent === null ? '' : keepCurrent ? 'current' : 'candidate'}
+            onChange={value => setKeepCurrent(value === 'current')}>
+            <div className="link-comparison">
+              <QuestionComparison question={comparison.current} position={position} examId={examId} token={token}
+                selected={keepCurrent === true}
+                choice={comparison.current && <Radio value="current" label="Diese Fassung behalten"
+                  aria-label={`${positionLabel(position)} behalten`} disabled={busy || source.canUndoLink || sourceIsShared}/>}/>
+              <QuestionComparison question={comparison.candidate} position={source} examId={examId} token={token}
+                selected={keepCurrent === false}
+                choice={comparison.current && <Radio value="candidate" label="Diese Fassung behalten"
+                  aria-label={`${positionLabel(source)} behalten`} disabled={busy}/>}/>
+            </div>
+          </Radio.Group>
+          <div className="link-confirm">
+            {save.error ? <>
+              <Alert color="red" role="alert">{save.error.message}</Alert>
+              <Button variant="light" leftSection={<RefreshCw size={16}/>} disabled={!ready || busy}
+                onClick={compareSelected}>Vergleich aktualisieren</Button>
+            </> : <Button disabled={!ready || busy || keepCurrent === null} loading={save.isPending}
+              leftSection={<Link2 size={17}/>} onClick={() => save.mutate({
+                kind: 'link',
+                position: keepCurrent ? {version: source.version, number: source.number} : position,
+                source: keepCurrent ? position : {version: source.version, number: source.number},
+                fingerprint: comparison.fingerprint,
+              })}>Fragen verknüpfen</Button>}
           </div>
-          {comparison.current && <Radio.Group label="Welche Frage soll gemeinsam weiterbearbeitet werden?"
-            value={keepCurrent === null ? '' : keepCurrent ? 'current' : 'candidate'} onChange={value => { setKeepCurrent(value === 'current'); chooseOrder(comparison, value === 'current'); }}>
-            <Stack gap="xs" mt="xs">
-              <Radio value="current" label={positionLabel(position)} disabled={busy || source.canUndoLink || placements.some(item => item.questionId === source.questionId && item.version !== source.version)}/>
-              <Radio value="candidate" label={positionLabel(source)} disabled={busy}/>
-            </Stack>
-          </Radio.Group>}
-          {comparison.current && keepCurrent !== null && <p className="muted">Die bisherige Frage an {positionLabel(keepCurrent ? source : position)} wird beim Lösen der Verknüpfung wiederhergestellt.</p>}
-          {canonical && answerOrder.map((id, index) => <NativeSelect key={index}
-            label={`Antwort ${letter(index)} auf Bogen ${(keepCurrent ? source : position).version}`}
-            disabled={busy} value={id}
-            data={canonical.answers.map((answer, slot) => ({value: answer.id, label: `${letter(slot)} · ${answer.text || 'Leer'}${answer.correct ? ' (Richtig)' : ''}`}))}
-            onChange={event => {
-              const nextId = event.currentTarget.value;
-              setAnswerOrder(order => order.map((answer, slot) => slot === index ? nextId : answer === nextId ? id : answer));
-            }}/>)}
-          <Button disabled={!ready || busy || keepCurrent === null} loading={save.isPending} onClick={() => save.mutate({
-            kind: 'link',
-            position: keepCurrent ? {version: source.version, number: source.number} : position,
-            source: keepCurrent ? position : {version: source.version, number: source.number},
-            fingerprint: comparison.fingerprint, answerOrder,
-          })}>Gemeinsame Frage verknüpfen</Button>
         </>}
-        {save.error && <Alert color="red" role="alert">{save.error.message}</Alert>}
       </Stack>
     </Modal>
-    <Modal opened={undoOpen} onClose={() => { if (!save.isPending) setUndoOpen(false); }} title="Verknüpfung lösen?">
+    {activeReference && <section className="link-reference" aria-label="Frühere Fassung">
+      <Group justify="space-between" align="center">
+        <p className="muted">Frühere Fassung als Vorlage. Markiere und kopiere die Details, die du unten ergänzen möchtest.</p>
+        <Button variant="subtle" onClick={()=>setReference(null)}>Vorlage schließen</Button>
+      </Group>
+      {original.isPending && <p role="status">Frühere Fassung wird geladen …</p>}
+      {original.error && <Alert color="red" role="alert">{original.error.message}</Alert>}
+      {original.data && <QuestionComparison question={original.data} position={activeReference} examId={examId} token={token}/>}
+    </section>}
+    <Modal opened={undoOpen} onClose={() => { if (!save.isPending) setUndoOpen(false); }} title="Verknüpfung lösen?"
+      closeButtonProps={{'aria-label':'Schließen'}}>
       <Stack>
         <p>Diese Position kehrt zu ihrem vorherigen Stand zurück. Änderungen an der gemeinsamen Frage bleiben an ihren anderen Positionen erhalten.</p>
         {save.error && <Alert color="red" role="alert">{save.error.message}</Alert>}

@@ -87,10 +87,14 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     await collaboration.persistExam(id);
     return store.previewLink(id, hash, input.position, input.source);
   });
+  app.post('/api/exams/:id/links/original', async request => {
+    const {id} = params.parse(request.params), hash = access(request.headers.authorization);
+    return store.originalLinkedQuestion(id, hash, position.parse(request.body));
+  });
   app.post('/api/exams/:id/links', async request => {
     const {id} = params.parse(request.params), hash = access(request.headers.authorization);
     const input = z.discriminatedUnion('kind', [
-      z.object({kind: z.literal('link'), position, source: position, answerOrder: z.array(z.string().uuid()).max(20),
+      z.object({kind: z.literal('link'), position, source: position, answerOrder: z.array(z.string().uuid()).max(20).optional(),
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
       z.object({kind: z.literal('undo'), position, questionId: z.string().uuid()}).strict(),
     ]).parse(request.body);
