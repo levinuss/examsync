@@ -206,7 +206,7 @@ it('compares duplicate stems and keeps the correct answer under the selected ver
   const allocate=async(version:string,number:number)=>(await server.inject({
     method:'POST',url:`${url}/positions`,headers,payload:{version,number},
   })).json().questionId;
-  const a=await allocate('A',1),b=await allocate('B',2);
+  const a=await allocate('A',1),b=await allocate('B',2),alreadyLinked=await allocate('A',3);
   const meta=(await server.inject({url,headers})).json();
   const doc=new Y.Doc();
   function write(entity:'question'|'answer', id:string, value:string){
@@ -216,11 +216,18 @@ it('compares duplicate stems and keeps the correct answer under the selected ver
   }
   write('question',a,'Welche Aussage ist richtig?');
   write('question',b,'Welche   Aussage ist richtig?');
+  write('question',alreadyLinked,'Welche Aussage ist richtig?');
   const answerIds=(id:string)=>meta.questions.find((question:{id:string})=>question.id===id).answers.map((answer:{id:string})=>answer.id) as string[];
   answerIds(a).forEach((id,index)=>write('answer',id,`Option ${index+1}`));
   answerIds(b).forEach((id,index)=>write('answer',id,`Option ${[1,3,4,2,5][index]}`));
   await new WorkbookStore(db).saveDocument(created.exam.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
   await server.inject({method:'POST',url:`${url}/questions/${a}/answers`,headers,payload:{revision:0,operation:{kind:'correct',answerId:answerIds(a)[1]}}});
+  const positions={source:{version:'A',number:3},position:{version:'B',number:3}};
+  const preview=await server.inject({method:'POST',url:`${url}/links/preview`,headers,payload:positions});
+  const linked=await server.inject({method:'POST',url:`${url}/links`,headers,payload:{
+    ...positions,kind:'link',fingerprint:preview.json().fingerprint,answerOrder:answerIds(alreadyLinked),
+  }});
+  expect(linked.statusCode).toBe(200);
   localStorage.setItem(`examsync:version:${created.exam.id}`,JSON.stringify('B'));
   localStorage.setItem(`examsync:questions:${created.exam.id}`,JSON.stringify({B:2}));
   window.history.replaceState(null,'',created.editPath);
@@ -234,6 +241,7 @@ it('compares duplicate stems and keeps the correct answer under the selected ver
   expect(screen.queryByText('Mögliches Duplikat in A/1')).toBeNull();
   await user.click(screen.getByRole('button',{name:'Mit anderer Version verknüpfen'}));
   const modal=within(await screen.findByRole('dialog',{name:'Fragen verknüpfen'}));
+  expect(modal.queryByRole('option',{name:'A/3'})).toBeNull();
   await user.selectOptions(modal.getByLabelText('Frage aus anderer Version'),'A/1');
   await user.click(modal.getByRole('button',{name:'Fragen vergleichen'}));
   expect((await modal.findByRole('button',{name:'Gemeinsame Frage verknüpfen'}) as HTMLButtonElement).disabled).toBe(true);

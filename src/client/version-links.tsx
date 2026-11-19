@@ -38,7 +38,8 @@ export function VersionLinks({examId, token, position, placements, session, disa
   session: Session; disabled: boolean; refresh: () => void; onPendingChange: (delta: number) => void;
 }) {
   const current = placements.find(item => positionLabel(item) === positionLabel(position));
-  const candidates = placements.filter(item => item.version !== position.version && item.questionId !== current?.questionId);
+  const placedInVersion = new Set(placements.filter(item => item.version === position.version).map(item => item.questionId));
+  const candidates = placements.filter(item => !placedInVersion.has(item.questionId));
   const peers = placements.filter(item => item.questionId === current?.questionId && item.version !== position.version);
   const dismissKey = `examsync:dismissed-duplicates:${examId}`;
   const [dismissed, setDismissed] = useState(() => readLocal<string[]>(dismissKey, []));
