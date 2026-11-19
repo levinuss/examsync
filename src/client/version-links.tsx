@@ -51,7 +51,19 @@ export function VersionLinks({examId, token, position, placements, session, disa
   const narrow = useMediaQuery('(max-width: 650px)');
   const current = placements.find(item => positionLabel(item) === positionLabel(position));
   const placedInVersion = new Set(placements.filter(item => item.version === position.version).map(item => item.questionId));
-  const candidates = placements.filter(item => !placedInVersion.has(item.questionId));
+  const rawCandidates = placements.filter(item => !placedInVersion.has(item.questionId));
+  const seenCandidateQuestions = new Set<string>();
+  const candidates = rawCandidates.filter(item => {
+    if (seenCandidateQuestions.has(item.questionId)) return false;
+    seenCandidateQuestions.add(item.questionId);
+    return true;
+  });
+  const candidateLabel = (item: PlacementRecord) => {
+    const others = rawCandidates.filter(other => other.questionId === item.questionId && positionLabel(other) !== positionLabel(item));
+    return others.length
+      ? `Version ${item.version} · Frage ${item.number} (auch ${others.map(positionLabel).join(', ')})`
+      : `Version ${item.version} · Frage ${item.number}`;
+  };
   const peers = placements.filter(item => item.questionId === current?.questionId && item.version !== position.version);
   const dismissKey = `examsync:dismissed-duplicates:${examId}`;
   const [dismissed, setDismissed] = useState(() => readLocal<string[]>(dismissKey, []));
@@ -161,7 +173,7 @@ export function VersionLinks({examId, token, position, placements, session, disa
         <div className="link-picker">
           <NativeSelect label="Frage aus anderer Version" disabled={busy} value={selection}
             data={[{value: '', label: 'Auswählen …'}, ...candidates.map(item => ({
-              value: positionLabel(item), label: `Version ${item.version} · Frage ${item.number}`,
+              value: positionLabel(item), label: candidateLabel(item),
             }))]}
             onChange={event => { setSelection(event.currentTarget.value); preview.reset(); save.reset(); }}/>
           <Button variant="default" disabled={!source || !ready || save.isPending} loading={preview.isPending}
@@ -178,6 +190,7 @@ export function VersionLinks({examId, token, position, placements, session, disa
               <QuestionComparison question={comparison.current} position={position} examId={examId} token={token}
                 selected={keepCurrent === true}
                 choice={comparison.current && <Radio value="current" label="Diese Fassung behalten"
+                  description={source.canUndoLink || sourceIsShared ? 'Die ausgewählte Frage ist bereits verknüpft und bleibt erhalten.' : undefined}
                   aria-label={`${positionLabel(position)} behalten`} disabled={busy || source.canUndoLink || sourceIsShared}/>}/>
               <QuestionComparison question={comparison.candidate} position={source} examId={examId} token={token}
                 selected={keepCurrent === false}

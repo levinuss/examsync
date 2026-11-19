@@ -290,6 +290,7 @@ export class WorkbookStore {
         for(const order of orders) await c.query('INSERT INTO placement_answers (placement_id, question_id, answer_id, position) VALUES (?, ?, ?, ?)',[order.placement_id,questionId,answerId,Number(order.last)+1]);
         await c.query('UPDATE questions SET revision = revision + 1 WHERE id = ?', [questionId]);
       } else {
+        if (current.answers.length <= 1) throw new InvalidPosition('Mindestens eine Antwortmöglichkeit muss erhalten bleiben.');
         if (current.correctAnswerId === operation.answerId) await c.query('UPDATE questions SET correct_answer_id = NULL WHERE id = ?', [questionId]);
         await c.query('DELETE FROM placement_answers WHERE answer_id = ?', [operation.answerId]);
         await c.query('DELETE FROM answers WHERE id = ? AND question_id = ?', [operation.answerId, questionId]);
