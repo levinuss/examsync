@@ -17,7 +17,7 @@ async function api<T>(path: string, token?: string, body?: unknown): Promise<T> 
     ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
   }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message ?? 'Die Anfrage ist fehlgeschlagen.');
+  if (!response.ok) throw Object.assign(new Error(data.message ?? 'Die Anfrage ist fehlgeschlagen.'), { status: response.status });
   return data as T;
 }
 function Brand(){return <Link className="brand" to="/" aria-label="ExamSync – Startseite"><span className="brand-mark"><BookOpen size={21} strokeWidth={1.7}/></span><span>examsync<span className="brand-period">.</span></span></Link>;}
@@ -36,18 +36,32 @@ function Help({opened,onClose}:{opened:boolean;onClose:()=>void}) {
 function Failure({error}: {error: Error | null}) { return error ? <Alert color="red" role="alert" title="Das hat noch nicht geklappt">{error.message}</Alert> : null; }
 function Home() {
   const navigate = useNavigate();
+  const {search}=useLocation();
+  const loginFailed=new URLSearchParams(search).get('login')==='failed';
+  const creationAuth=useQuery({
+    queryKey:['creation-auth'],
+    queryFn:()=>api<{required:boolean;signedIn:boolean}>('/api/creation-auth'),
+    staleTime:0,
+  });
   const [name, setName] = useState(''), [count, setCount] = useState<string | number>(40), [hasVersions, setHasVersions] = useState(''), [versions, setVersions] = useState<string[]>([]), [date,setDate] = useState('');
   const [hasCases,setHasCases]=useState(false);
   const [validation,setValidation] = useState(''),[help,setHelp]=useState(false);
   const recent=recentExams();
   const create = useMutation({ mutationFn: () => api<{exam: ExamRecord; editPath: string}>('/api/exams', undefined,
     { name, questionCount: count, versions: hasVersions === 'yes' ? versions : ['unversioned'], examAt: date || null, hasCases }),
+    onError(error) {if('status' in error && error.status===401)void creationAuth.refetch();},
     onSuccess(data) {const saved=remember({ name: data.exam.name, editPath: data.editPath });navigate(data.editPath,{state:{created:true,localSaved:saved}});},
   });
   return <><nav className="site-nav"><Brand/><Button variant="subtle" color="gray" leftSection={<HelpCircle size={17}/>} onClick={()=>setHelp(true)}>So funktioniert’s</Button></nav>
-    <main className="home-layout"><section className="home-intro"><p className="eyebrow">GEMEINSAM REKONSTRUIEREN</p><h1>Klausur rekonstruieren</h1><p className="intro">Legt eine Klausur an und teilt den Link mit eurer Gruppe.</p><ol className="steps"><li><span className="step-number">01</span><div><h2>Klausur anlegen</h2><p>Name, Fragenanzahl und gegebenenfalls Versionen festlegen.</p></div></li><li><span className="step-number">02</span><div><h2>Link mit anderen teilen</h2><p>Alle finden ihre Fragennummer und ergänzen gemeinsam die Inhalte.</p></div></li><li><span className="step-number">03</span><div><h2>In OMC weiterlernen</h2><p>Fragen prüfen und als Archiv für OpenMultipleChoice herunterladen.</p></div></li></ol><div className="home-footnote"><Users size={17}/><span>Ohne Konto. Ein gemeinsamer Bearbeitungslink.</span></div></section>
+    <main className="home-layout"><section className="home-intro"><p className="eyebrow">GEMEINSAM REKONSTRUIEREN</p><h1>Klausur rekonstruieren</h1><p className="intro">Legt eine Klausur an und teilt den Link mit eurer Gruppe.</p><ol className="steps"><li><span className="step-number">01</span><div><h2>Klausur anlegen</h2><p>Name, Fragenanzahl und gegebenenfalls Versionen festlegen.</p></div></li><li><span className="step-number">02</span><div><h2>Link mit anderen teilen</h2><p>Alle finden ihre Fragennummer und ergänzen gemeinsam die Inhalte.</p></div></li><li><span className="step-number">03</span><div><h2>In OMC weiterlernen</h2><p>Fragen prüfen und als Archiv für OpenMultipleChoice herunterladen.</p></div></li></ol><div className="home-footnote"><Users size={17}/><span>Gemeinsam bearbeiten ohne Konto.</span></div></section>
     <section className="create-panel" aria-labelledby="create-heading"><div className="panel-heading"><span className="section-icon"><FileCheck2 size={21}/></span><div><h2 id="create-heading">Neue Klausur</h2><p>Fragenanzahl und Versionen festlegen.</p></div></div>
-    <form onSubmit={e=>{e.preventDefault();if(!name.trim() || typeof count!=='number' || count<1 || count>1000){setValidation('Bitte Klausurname und eine Fragenanzahl zwischen 1 und 1.000 eingeben.');return;}if(!hasVersions || (hasVersions==='yes' && !versions.length)){setValidation('Bitte angeben, ob es Versionen gibt, und die verwendeten Versionen auswählen.');return;}setValidation('');create.mutate();}}><Stack gap="lg">
+    {creationAuth.isPending ? <Skeleton height={100} aria-label="Anmeldestatus wird geladen"/> :
+      creationAuth.error ? <Stack><Failure error={creationAuth.error}/><Button onClick={()=>void creationAuth.refetch()}>Erneut versuchen</Button></Stack> :
+      creationAuth.data?.required && !creationAuth.data.signedIn ? <Stack>
+        {loginFailed && <Alert color="red" role="alert">Die Anmeldung war nicht erfolgreich. Bitte versuche es erneut.</Alert>}
+        <p>Melde dich an, um eine Klausur anzulegen. Wer einen Bearbeitungslink hat, kann ohne Anmeldung mitarbeiten.</p>
+        <Button component="a" href="/api/creation-auth/login">Anmelden</Button>
+      </Stack> : <form onSubmit={e=>{e.preventDefault();if(!name.trim() || typeof count!=='number' || count<1 || count>1000){setValidation('Bitte Klausurname und eine Fragenanzahl zwischen 1 und 1.000 eingeben.');return;}if(!hasVersions || (hasVersions==='yes' && !versions.length)){setValidation('Bitte angeben, ob es Versionen gibt, und die verwendeten Versionen auswählen.');return;}setValidation('');create.mutate();}}><Stack gap="lg">
       <TextInput label="Klausurname" description="Ein Name, den eure Mitstudierenden sofort erkennen." required maxLength={200} value={name} onChange={e=>setName(e.currentTarget.value)} placeholder="z. B. Pharmakologie · Winter 2026"/>
       <NumberInput hideControls inputMode="numeric" label="Anzahl der Fragen" description="Die Anzahl auf einem Klausurbogen – sie gilt für jede Version." required min={1} max={1000} allowDecimal={false} value={count} onChange={setCount}/>
       <Radio.Group label="Gibt es verschiedene Klausurversionen?" description="Zum Beispiel unterschiedliche Reihenfolgen auf Bogen A und B." value={hasVersions} onChange={setHasVersions} required><Group mt="sm"><Radio value="no" label="Nein, nur eine"/><Radio value="yes" label="Ja, mehrere"/></Group></Radio.Group>
@@ -55,7 +69,7 @@ function Home() {
       <Checkbox label="Die Klausur enthält Fallbeschreibungen" checked={hasCases} onChange={e=>setHasCases(e.currentTarget.checked)}/>
       <details className="optional-settings"><summary>Optional: Klausurdatum</summary><TextInput mt="sm" type="date" label="Klausurdatum" value={date} onChange={e=>setDate(e.currentTarget.value)}/></details>
       {validation && <Alert color="red" role="alert">{validation}</Alert>}<Failure error={create.error}/><Button type="submit" loading={create.isPending} size="md" fullWidth rightSection={<ArrowRight size={18}/>}>Klausur anlegen</Button><p className="form-footnote"><Link2 size={14}/>Den Bearbeitungslink erhältst du im nächsten Schritt.</p>
-    </Stack></form></section>
+    </Stack></form>}</section>
     {recent.length>0 && <section className="recent"><div className="section-title"><h2>Zuletzt auf diesem Gerät</h2><span className="muted">Nur in diesem Browser gespeichert</span></div>{recent.map(r=><Link className="recent-row" key={r.editPath} to={r.editPath}><BookOpen size={20}/><span>{r.name}</span><ArrowUpRight size={18}/></Link>)}</section>}
     </main><footer className="site-footer"><span>ExamSync · Klausurrekonstruktion</span><button onClick={()=>setHelp(true)}>Fragen? So funktioniert’s</button></footer><Help opened={help} onClose={()=>setHelp(false)}/></>;
 }

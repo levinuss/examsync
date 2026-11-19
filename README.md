@@ -36,6 +36,20 @@ For PostgreSQL, supply `DATABASE_DIALECT=postgres` and `DATABASE_URL` before sta
 Use an empty database for first setup and take backups before applying future
 migrations. PostgreSQL execution has not been verified in this workspace; see below.
 
+## Optional sign-in for creating exams
+
+With all OIDC variables unset, creation is open. To require sign-in, register a
+confidential OpenID Connect client in Keycloak with **Client authentication** and
+**Standard flow** enabled. Use the S256 PKCE method. Set its valid redirect URI to
+`<APP_ORIGIN>/api/creation-auth/callback` and give eligible creators access to the
+client through Keycloak. Set `OIDC_ISSUER` to the HTTPS realm issuer URL and supply
+`OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to the ExamSync process. Use the public
+HTTPS origin as `APP_ORIGIN` (loopback HTTP is supported for local development).
+
+ExamSync keeps the creator signed in for up to one hour or until the app process
+restarts. Anyone with an edit link can open, edit and export that exam without
+signing in, including when the identity provider is unavailable.
+
 ## Current checkpoint
 
 Create an exam, keep and share its single editing link, select a version,

@@ -39,7 +39,7 @@ afterEach(async()=>{cleanup();await server?.close();await db?.close();vi.unstubA
 function editor(label:string):Editor{return (screen.getByRole('textbox',{name:label}) as HTMLElement&{editor:Editor}).editor;}
 it('creates, collaboratively edits, keeps focus during metadata refresh, saves, reopens and prepares an export',async()=>{
   const user=userEvent.setup();const view=render(<StrictMode><App/></StrictMode>);
-  await user.type(screen.getByRole('textbox',{name:'Klausurname'}),'Review-Klausur');
+  await user.type(await screen.findByRole('textbox',{name:'Klausurname'}),'Review-Klausur');
   await user.click(screen.getByRole('radio',{name:'Nein, nur eine'}));
   await user.click(screen.getByRole('checkbox',{name:'Die Klausur enthält Fallbeschreibungen'}));
   await user.click(screen.getByRole('button',{name:'Klausur anlegen'}));
@@ -180,3 +180,14 @@ it('restores the last question separately for each version after reload',async()
   render(<StrictMode><App/></StrictMode>);
   await screen.findByRole('heading',{name:'Frage 01'});
 },20000);
+
+it('shows sign-in in place of the creation form when OIDC is required',async()=>{
+  const fetchApi=globalThis.fetch;
+  vi.stubGlobal('fetch',(input:Parameters<typeof fetch>[0],init?:RequestInit)=>{
+    if(String(input)==='/api/creation-auth')return Promise.resolve(Response.json({required:true,signedIn:false}));
+    return fetchApi(input,init);
+  });
+  render(<StrictMode><App/></StrictMode>);
+  expect((await screen.findByRole('link',{name:'Anmelden'})).getAttribute('href')).toBe('/api/creation-auth/login');
+  expect(screen.queryByRole('textbox',{name:'Klausurname'})).toBeNull();
+});

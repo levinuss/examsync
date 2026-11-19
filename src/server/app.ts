@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { createExamSchema, versionSchema } from '../domain/exam.js';
 import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
 import { prepareExport, ExportError } from './export.js';
+import { registerCreationAuth, type CreationOidcOptions } from './creation-auth.js';
 import { attachCollaboration } from './collaboration.js';
 import { WorkbookStore, MissingExam, InvalidPosition } from '../storage/workbook.js';
 export const hashCapability = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -33,7 +34,7 @@ function renderExamHtml(template: string, examName: string | null): string {
   setMeta('property', 'og:description', description);
   return html;
 }
-export async function createApp(store: WorkbookStore, options: { staticRoot?: string; origin?: string; mediaRoot?:string } = {}) {
+export async function createApp(store: WorkbookStore, options: { staticRoot?: string; origin?: string; mediaRoot?:string; creationOidc?:CreationOidcOptions } = {}) {
   const app = Fastify({ bodyLimit: 16 * 1024, logger: false });
   await app.register(rateLimit, { global: false });
   await app.register(multipart,{limits:{files:1,fields:0,parts:1,fileSize:MAX_IMAGE_BYTES}});
@@ -59,8 +60,10 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     if (!header || !/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw new MissingExam();
     return hashCapability(header.slice(7));
   }
+  const creationAuth = registerCreationAuth(app, options.creationOidc, options.origin);
   app.get('/api/health', async () => ({ status: 'ok' }));
   app.post('/api/exams', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    if (!creationAuth.canCreate(request)) return reply.code(401).send({ message: 'Bitte melde dich an, um eine Klausur anzulegen.' });
     const input = createExamSchema.parse(request.body);
     const edit = secret();
     const exam = await store.create(input, hashCapability(edit));
