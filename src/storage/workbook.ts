@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { readLinkComparison, readLinkDocument } from './link-comparison.js';
+import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
 import type { ExamRecord } from './contract.js';
@@ -9,8 +10,7 @@ export class MissingExam extends Error {}
 export class InvalidPosition extends Error {}
 export class LinkConflict extends Error {}
 export type Position = { version: Version; number: number };
-export const linkFingerprint = (revision: number, state: Uint8Array) =>
-  createHash('sha256').update(String(revision)).update(':').update(state).digest('hex');
+
 
 async function lockExam(c: Connection, dialect: DatabaseHandle['dialect'], id: string) {
   if (dialect === 'postgres') await c.query('SELECT id FROM exams WHERE id = ? FOR UPDATE', [id]);
@@ -80,8 +80,25 @@ export class WorkbookStore {
     }, true);
   }
 
+  async previewLink(id: string, hash: string, position: Position, source: Position) {
+    return this.authorized(id, hash, async (c, exam) => {
+      try {
+        validatePosition(exam, position.version, position.number);
+        validatePosition(exam, source.version, source.number);
+      } catch { throw new InvalidPosition('Diese Fragenposition gehört nicht zur Klausur.'); }
+      if (position.version === source.version) throw new InvalidPosition('Wähle eine Frage aus einer anderen Version.');
+      const compare = await readLinkComparison(c, id, position, source);
+      const doc = await readLinkDocument(c, id);
+      try {
+        const result = compare(doc);
+        if (!result.candidate) throw new LinkConflict('Die ausgewählte Frage ist nicht mehr verfügbar.');
+        return {...result, candidate: result.candidate};
+      } finally { doc.destroy(); }
+    }, true);
+  }
+
   async linkPosition(id: string, hash: string, position: Position, source: Position, answerOrder: string[],
-    fingerprint: string, liveState: () => Uint8Array | undefined) {
+    fingerprint: string, liveDocument: () => Y.Doc | undefined) {
     return this.authorized(id, hash, async (c, exam) => {
       try {
         validatePosition(exam, position.version, position.number);
@@ -106,29 +123,31 @@ export class WorkbookStore {
         }
       }
       const previousOrder = target ? await c.query('SELECT answer_id FROM placement_answers WHERE placement_id = ? ORDER BY position', [target.id]) : [];
-      const revision = Number((await c.query('SELECT revision FROM exams WHERE id = ?', [id]))[0]!.revision);
-      const document = (await c.query('SELECT state FROM documents WHERE exam_id = ?', [id]))[0]!;
+      const compare = await readLinkComparison(c, id, position, source);
+      const persisted = liveDocument() ? undefined : await readLinkDocument(c, id);
       const checkFingerprint = () => {
-        if (fingerprint !== linkFingerprint(revision, liveState() ?? document.state as Uint8Array)) {
-          throw new LinkConflict('Die Klausur wurde inzwischen bearbeitet. Bitte erneut vergleichen.');
+        const doc = liveDocument() ?? persisted;
+        if (!doc || fingerprint !== compare(doc).fingerprint) {
+          throw new LinkConflict('Eine der verglichenen Fragen wurde inzwischen bearbeitet. Bitte erneut vergleichen.');
         }
       };
-      checkFingerprint();
-
-      const placementId = target ? String(target.id) : randomUUID();
-      const savedOrder = JSON.stringify(previousOrder.map(row => row.answer_id));
-      if (target) {
-        await c.query('DELETE FROM placement_answers WHERE placement_id = ?', [placementId]);
-        await c.query('UPDATE placements SET question_id = ?, previous_question_id = ?, previous_answer_order = ? WHERE id = ?',
-          [questionId, target.question_id, savedOrder, placementId]);
-      } else {
-        await c.query('INSERT INTO placements (id, exam_id, version, question_number, question_id, previous_answer_order) VALUES (?, ?, ?, ?, ?, ?)',
-          [placementId, id, position.version, position.number, questionId, savedOrder]);
-      }
-      await this.writePlacementOrder(c, placementId, questionId, answerOrder);
-      await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
-      checkFingerprint();
-      return { questionId };
+      try {
+        checkFingerprint();
+        const placementId = target ? String(target.id) : randomUUID();
+        const savedOrder = JSON.stringify(previousOrder.map(row => row.answer_id));
+        if (target) {
+          await c.query('DELETE FROM placement_answers WHERE placement_id = ?', [placementId]);
+          await c.query('UPDATE placements SET question_id = ?, previous_question_id = ?, previous_answer_order = ? WHERE id = ?',
+            [questionId, target.question_id, savedOrder, placementId]);
+        } else {
+          await c.query('INSERT INTO placements (id, exam_id, version, question_number, question_id, previous_answer_order) VALUES (?, ?, ?, ?, ?, ?)',
+            [placementId, id, position.version, position.number, questionId, savedOrder]);
+        }
+        await this.writePlacementOrder(c, placementId, questionId, answerOrder);
+        await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
+        checkFingerprint();
+        return { questionId };
+      } finally { persisted?.destroy(); }
     });
   }
 

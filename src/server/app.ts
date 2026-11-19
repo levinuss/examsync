@@ -11,7 +11,6 @@ import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
 import { prepareExport, ExportError } from './export.js';
 import { registerCreationAuth, type CreationOidcOptions } from './creation-auth.js';
 import { attachCollaboration } from './collaboration.js';
-import { previewLink } from './placement-links.js';
 import { WorkbookStore, MissingExam, InvalidPosition, LinkConflict } from '../storage/workbook.js';
 export const hashCapability = (value: string) => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
@@ -86,7 +85,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     const input = z.object({position, source: position}).strict().parse(request.body);
     await store.get(id, hash);
     await collaboration.persistExam(id);
-    return previewLink(store, id, hash, input.position, input.source);
+    return store.previewLink(id, hash, input.position, input.source);
   });
   app.post('/api/exams/:id/links', async request => {
     const {id} = params.parse(request.params), hash = access(request.headers.authorization);
@@ -101,7 +100,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
       return {status: 'updated'};
     }
     const result = await store.linkPosition(id, hash, input.position, input.source, input.answerOrder,
-      input.fingerprint, () => collaboration.currentState(id));
+      input.fingerprint, () => collaboration.currentDocument(id));
     collaboration.notify(id);
     return result;
   });

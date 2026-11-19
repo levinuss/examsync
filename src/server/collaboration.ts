@@ -137,8 +137,8 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
   });
   return { core, async persistExam(examId:string) {
     for(const doc of core.documents.values()) if(parseName(doc.name).examId===examId) await persist(doc);
-  }, currentState(examId:string) {
-    for(const doc of core.documents.values()) if(parseName(doc.name).examId===examId) return Y.encodeStateAsUpdate(doc);
+  }, currentDocument(examId:string) {
+    for(const doc of core.documents.values()) if(parseName(doc.name).examId===examId) return doc;
   }, async initialize(examId:string,hash:string) {
     const meta=await store.get(examId,hash);
     for(const doc of core.documents.values()) if(parseName(doc.name).examId===examId) initializeFields(doc,meta.questions,meta.cases);

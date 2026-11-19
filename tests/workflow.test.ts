@@ -228,8 +228,12 @@ for (const dialect of ['sqlite','postgres'] as const) {
       write('question',existing,'Nach dem Vergleich geändert');
       await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
       expect((await link(comparison.fingerprint)).statusCode).toBe(409);
-      expect((await link((await preview()).fingerprint)).statusCode).toBe(200);
-      expect((await post('/export',{})).json().archive.questions).toHaveLength(1);
+      comparison=await preview();
+      const unrelated=(await post('/positions',{version:'A',number:1})).json().questionId;
+      write('question',unrelated,'Unabhängige Änderung');
+      await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
+      expect((await link(comparison.fingerprint)).statusCode).toBe(200);
+      expect((await post('/export',{})).json().archive.questions).toHaveLength(2);
       expect((await undo()).statusCode).toBe(200);
       const restored=(await post('/export',{version:'B'})).json().archive.questions[0];
       expect(restored.text).toContain('Eigenständiger Entwurf');

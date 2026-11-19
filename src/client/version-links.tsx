@@ -3,11 +3,13 @@ import { Alert, Button, Group, Modal, NativeSelect, Radio, Stack } from '@mantin
 import { useMutation } from '@tanstack/react-query';
 import { fragmentName } from '../domain/exam.js';
 import { fieldText, normalizeStem } from '../domain/question-text.js';
-import type { LinkPreview } from '../server/placement-links.js';
+import type { WorkbookStore } from '../storage/workbook.js';
 import type { PlacementRecord, Position } from '../storage/workbook.js';
 import { readLocal, saveLocal } from './local.js';
 import { PrivateImage } from './question-images.js';
 import type { Session } from './use-collaboration.js';
+
+type LinkPreview = Awaited<ReturnType<WorkbookStore['previewLink']>>;
 
 const positionLabel = ({version, number}: Position) => `${version}/${number}`;
 const letter = (index: number) => String.fromCharCode(65 + index);
