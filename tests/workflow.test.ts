@@ -187,13 +187,14 @@ for (const dialect of ['sqlite','postgres'] as const) {
       expect(result.warnings).toHaveLength(2);
     });
     it('links shuffled answer positions, rejects stale comparisons, and restores replaced content',async()=>{
-      const e=await create();
+      const e=await create(['A','B','C','D']);
       const url=`/api/exams/${e.exam.id}`,headers=auth(e.editPath);
       const a={version:'A',number:12},b={version:'B',number:34};
       const post=async(path:string,payload:object)=>app.inject({method:'POST',url:url+path,headers,payload});
       const metadata=async()=>(await app.inject({url,headers})).json();
       await post('/positions',a);
       const initial=await metadata(),question=initial.questions[0];
+      await post('/positions',{version:'C',number:1});
       const store=new WorkbookStore(db),doc=new Y.Doc();
       function write(entity:'question'|'answer',id:string,value:string){
         const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();
@@ -213,13 +214,18 @@ for (const dialect of ['sqlite','postgres'] as const) {
       expect(comparison.candidate.answers[1]).toMatchObject({text:'Option 2',correct:true});
       expect((await link(comparison.fingerprint)).statusCode).toBe(200);
       expect((await metadata()).placements[1]).toMatchObject({questionId:question.id,answerOrder:shuffled,canUndoLink:true});
-      const exportB=(await post('/export',{version:'B'})).json().archive.questions[0];
+      const individual=(await post('/export',{version:'B'})).json().archive;
+      expect(individual.description).toContain('Klausurversionen mit erfassten Fragen: 2 (A, B).');
+      expect(individual.description).toContain('Exportierte Klausurversion: B.');
+      const exportB=individual.questions[0];
       expect(exportB.answers[3].id).toBe(exportB.correct_answer_id);
-      expect((await post('/export',{})).json().archive.questions).toHaveLength(1);
+      const combined=(await post('/export',{})).json().archive;
+      expect(combined.questions).toHaveLength(1);
+      expect(combined.description).toContain('Klausurversionen mit erfassten Fragen: 2 (A, B).');
 
       const undo=()=>post('/links',{kind:'undo',position:b,questionId:question.id});
       expect((await undo()).statusCode).toBe(200);
-      expect((await metadata()).placements).toHaveLength(1);
+      expect((await metadata()).placements).toHaveLength(2);
       const existing=(await post('/positions',b)).json().questionId;
       write('question',existing,'Eigenständiger Entwurf');
       await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));

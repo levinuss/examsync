@@ -188,6 +188,23 @@ it('restores the last question separately for each version after reload',async()
   await screen.findByRole('heading',{name:'Frage 01'});
 },20000);
 
+it('offers all four versions after enabling variants during creation',async()=>{
+  const user=userEvent.setup();
+  render(<StrictMode><App/></StrictMode>);
+  await user.type(await screen.findByRole('textbox',{name:'Klausurname'}),'Klausur mit Varianten');
+  await user.click(screen.getByRole('radio',{name:'Ja, mehrere'}));
+  expect(screen.queryByRole('checkbox',{name:'Version A'})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'Klausur anlegen'}));
+  const dialog=await screen.findByRole('dialog',{name:'Eure Klausur ist angelegt'});
+  await user.click(within(dialog).getByRole('button',{name:'Schließen'}));
+  const versionPicker=await screen.findByRole('combobox',{name:'Meine Klausurversion'});
+  versionPicker.focus();
+  await user.keyboard('{ArrowDown}');
+  const dropdown=document.getElementById(versionPicker.getAttribute('aria-controls')!)!;
+  expect(within(dropdown).getAllByText(/^Version [A-D]$/).map(option=>option.textContent))
+    .toEqual(['Version A','Version B','Version C','Version D']);
+});
+
 it('shows sign-in in place of the creation form when OIDC is required',async()=>{
   const fetchApi=globalThis.fetch;
   vi.stubGlobal('fetch',(input:Parameters<typeof fetch>[0],init?:RequestInit)=>{

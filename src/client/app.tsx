@@ -43,12 +43,12 @@ function Home() {
     queryFn:()=>api<{required:boolean;signedIn:boolean}>('/api/creation-auth'),
     staleTime:0,
   });
-  const [name, setName] = useState(''), [count, setCount] = useState<string | number>(40), [hasVersions, setHasVersions] = useState(''), [versions, setVersions] = useState<string[]>([]), [date,setDate] = useState('');
+  const [name, setName] = useState(''), [count, setCount] = useState<string | number>(40), [hasVersions, setHasVersions] = useState(''), [date,setDate] = useState('');
   const [hasCases,setHasCases]=useState(false);
   const [validation,setValidation] = useState(''),[help,setHelp]=useState(false);
   const recent=recentExams();
   const create = useMutation({ mutationFn: () => api<{exam: ExamRecord; editPath: string}>('/api/exams', undefined,
-    { name, questionCount: count, versions: hasVersions === 'yes' ? versions : ['unversioned'], examAt: date || null, hasCases }),
+    { name, questionCount: count, versions: hasVersions === 'yes' ? ['A','B','C','D'] : ['unversioned'], examAt: date || null, hasCases }),
     onError(error) {if('status' in error && error.status===401)void creationAuth.refetch();},
     onSuccess(data) {const saved=remember({ name: data.exam.name, editPath: data.editPath });navigate(data.editPath,{state:{created:true,localSaved:saved}});},
   });
@@ -61,11 +61,10 @@ function Home() {
         {loginFailed && <Alert color="red" role="alert">Die Anmeldung war nicht erfolgreich. Bitte versuche es erneut.</Alert>}
         <p>Melde dich an, um eine Klausur anzulegen. Wer einen Bearbeitungslink hat, kann ohne Anmeldung mitarbeiten.</p>
         <Button component="a" href="/api/creation-auth/login">Anmelden</Button>
-      </Stack> : <form onSubmit={e=>{e.preventDefault();if(!name.trim() || typeof count!=='number' || count<1 || count>1000){setValidation('Bitte Klausurname und eine Fragenanzahl zwischen 1 und 1.000 eingeben.');return;}if(!hasVersions || (hasVersions==='yes' && !versions.length)){setValidation('Bitte angeben, ob es Versionen gibt, und die verwendeten Versionen auswählen.');return;}setValidation('');create.mutate();}}><Stack gap="lg">
+      </Stack> : <form onSubmit={e=>{e.preventDefault();if(!name.trim() || typeof count!=='number' || count<1 || count>1000){setValidation('Bitte Klausurname und eine Fragenanzahl zwischen 1 und 1.000 eingeben.');return;}if(!hasVersions){setValidation('Bitte angeben, ob es verschiedene Klausurversionen gibt.');return;}setValidation('');create.mutate();}}><Stack gap="lg">
       <TextInput label="Klausurname" description="Ein Name, den eure Mitstudierenden sofort erkennen." required maxLength={200} value={name} onChange={e=>setName(e.currentTarget.value)} placeholder="z. B. Pharmakologie · Winter 2026"/>
       <NumberInput hideControls inputMode="numeric" label="Anzahl der Fragen" description="Die Anzahl auf einem Klausurbogen – sie gilt für jede Version." required min={1} max={1000} allowDecimal={false} value={count} onChange={setCount}/>
-      <Radio.Group label="Gibt es verschiedene Klausurversionen?" description="Zum Beispiel unterschiedliche Reihenfolgen auf Bogen A und B." value={hasVersions} onChange={setHasVersions} required><Group mt="sm"><Radio value="no" label="Nein, nur eine"/><Radio value="yes" label="Ja, mehrere"/></Group></Radio.Group>
-      {hasVersions==='yes' && <Checkbox.Group label="Welche Versionen gibt es?" value={versions} onChange={setVersions}><Group mt="sm">{['A','B','C','D'].map(v=><Checkbox key={v} value={v} label={`Version ${v}`}/>)}</Group></Checkbox.Group>}
+      <Radio.Group label="Gibt es verschiedene Klausurversionen?" description="Bei mehreren Versionen stehen die Bögen A bis D zur Auswahl." value={hasVersions} onChange={setHasVersions} required><Group mt="sm"><Radio value="no" label="Nein, nur eine"/><Radio value="yes" label="Ja, mehrere"/></Group></Radio.Group>
       <Checkbox label="Die Klausur enthält Fallbeschreibungen" checked={hasCases} onChange={e=>setHasCases(e.currentTarget.checked)}/>
       <details className="optional-settings"><summary>Optional: Klausurdatum</summary><TextInput mt="sm" type="date" label="Klausurdatum" value={date} onChange={e=>setDate(e.currentTarget.value)}/></details>
       {validation && <Alert color="red" role="alert">{validation}</Alert>}<Failure error={create.error}/><Button type="submit" loading={create.isPending} size="md" fullWidth rightSection={<ArrowRight size={18}/>}>Klausur anlegen</Button><p className="form-footnote"><Link2 size={14}/>Den Bearbeitungslink erhältst du im nächsten Schritt.</p>

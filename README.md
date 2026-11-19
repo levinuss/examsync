@@ -53,7 +53,8 @@ signing in, including when the identity provider is unavailable.
 ## Current checkpoint
 
 Create an exam, keep and share its single editing link, select a version,
-and open numbered question positions. Reloading or restarting the server preserves
+and open numbered question positions. New versioned exams offer A through D.
+Reloading or restarting the server preserves
 exams and positions. Concurrent selection of one position returns the same question.
 Public IDs and wrong secrets cannot read an editing endpoint. There is no exam deletion endpoint or user-facing link rotation.
 Only token hashes are stored in SQL. Recent links remain in this browser's local
@@ -71,7 +72,8 @@ storage. Recovery is automatic; there is no per-question backup download.
 
 “Prüfen und exportieren” downloads a validated schema-1 OMC archive from a persisted
 snapshot, with incomplete-content warnings. All unique questions or one version can
-be selected. Untouched empty answer placeholders are omitted. The corrected sample
+be selected. The deck description counts and lists the exam versions with
+exportable questions. Untouched empty answer placeholders are omitted. The corrected sample
 passed manual OMC v0.32.0 import; the newly connected editor-to-export workflow still
 needs manual verification.
 
