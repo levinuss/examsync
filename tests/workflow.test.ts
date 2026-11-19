@@ -42,7 +42,7 @@ for (const dialect of ['sqlite','postgres'] as const) {
       const home=await app.inject({url:'/'});
       expect(home.statusCode).toBe(200);
       expect(home.headers['content-type']).toContain('text/html');
-      const deep=await app.inject({url:`/exam/${randomUUID()}`});
+      const deep=await app.inject({url:`/exam/${randomUUID()}?ref=shared-link`});
       expect(deep.statusCode).toBe(200);
       expect(deep.body).toContain('lang="de"');
       const unknown=await app.inject({url:'/api/not-a-route'});
