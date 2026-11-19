@@ -8,6 +8,8 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import WebSocket from 'ws';
 import type { Editor } from '@tiptap/core';
+import * as Y from 'yjs';
+import { fragmentName } from '../src/domain/exam.js';
 import { App } from '../src/client/app.js';
 import { openSqlite, migrate } from '../src/storage/database.js';
 import { WorkbookStore } from '../src/storage/workbook.js';
@@ -191,3 +193,49 @@ it('shows sign-in in place of the creation form when OIDC is required',async()=>
   expect((await screen.findByRole('link',{name:'Anmelden'})).getAttribute('href')).toBe('/api/creation-auth/login');
   expect(screen.queryByRole('textbox',{name:'Klausurname'})).toBeNull();
 });
+
+it('compares duplicate stems and keeps the correct answer under the selected version letter',async()=>{
+  const created=(await server.inject({method:'POST',url:'/api/exams',payload:{name:'Doppelte Fragen',questionCount:3,versions:['A','B']}})).json();
+  const url=`/api/exams/${created.exam.id}`;
+  const headers={authorization:`Bearer ${created.editPath.split('#')[1]}`};
+  const allocate=async(version:string,number:number)=>(await server.inject({
+    method:'POST',url:`${url}/positions`,headers,payload:{version,number},
+  })).json().questionId;
+  const a=await allocate('A',1),b=await allocate('B',2);
+  const meta=(await server.inject({url,headers})).json();
+  const doc=new Y.Doc();
+  function write(entity:'question'|'answer', id:string, value:string){
+    const paragraph=new Y.XmlElement('paragraph'),text=new Y.XmlText();
+    text.insert(0,value);paragraph.insert(0,[text]);
+    doc.getXmlFragment(fragmentName(entity,id,'text')).insert(0,[paragraph]);
+  }
+  write('question',a,'Welche Aussage ist richtig?');
+  write('question',b,'Welche   Aussage ist richtig?');
+  const answerIds=(id:string)=>meta.questions.find((question:{id:string})=>question.id===id).answers.map((answer:{id:string})=>answer.id) as string[];
+  answerIds(a).forEach((id,index)=>write('answer',id,`Option ${index+1}`));
+  answerIds(b).forEach((id,index)=>write('answer',id,`Option ${[1,3,4,2,5][index]}`));
+  await new WorkbookStore(db).saveDocument(created.exam.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
+  await server.inject({method:'POST',url:`${url}/questions/${a}/answers`,headers,payload:{revision:0,operation:{kind:'correct',answerId:answerIds(a)[1]}}});
+  localStorage.setItem(`examsync:version:${created.exam.id}`,JSON.stringify('B'));
+  localStorage.setItem(`examsync:questions:${created.exam.id}`,JSON.stringify({B:2}));
+  window.history.replaceState(null,'',created.editPath);
+  const user=userEvent.setup();
+  const initial=render(<StrictMode><App/></StrictMode>);
+  await user.click(await screen.findByRole('button',{name:'Ausblenden'},{timeout:5000}));
+  await screen.findByText('Gespeichert',{exact:true},{timeout:6000});
+  initial.unmount();
+  render(<StrictMode><App/></StrictMode>);
+  await screen.findByText('Gespeichert',{exact:true},{timeout:6000});
+  expect(screen.queryByText('Mögliches Duplikat in A/1')).toBeNull();
+  await user.click(screen.getByRole('button',{name:'Mit anderer Version verknüpfen'}));
+  const modal=within(await screen.findByRole('dialog',{name:'Fragen verknüpfen'}));
+  await user.selectOptions(modal.getByLabelText('Frage aus anderer Version'),'A/1');
+  await user.click(modal.getByRole('button',{name:'Fragen vergleichen'}));
+  expect((await modal.findByRole('button',{name:'Gemeinsame Frage verknüpfen'}) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(modal.getByRole('radio',{name:'A/1'}));
+  expect((modal.getByLabelText('Antwort D auf Bogen B') as HTMLSelectElement).value).toBe(answerIds(a)[1]);
+  await user.click(modal.getByRole('button',{name:'Gemeinsame Frage verknüpfen'}));
+  await screen.findByText(/Gemeinsame Frage mit A\/1/);
+  expect((screen.getByRole('radio',{name:'Antwort D als richtig markieren'}) as HTMLInputElement).checked).toBe(true);
+  expect(editor('Antwort D – Text').getText()).toBe('Option 2');
+},20000);

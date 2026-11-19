@@ -44,6 +44,7 @@ export const answers = pgTable('answers', {
 export const placements = pgTable('placements', {
   id: text('id').primaryKey(), examId: text('exam_id').notNull(), version: text('version').notNull(),
   questionNumber: integer('question_number').notNull(), questionId: text('question_id').notNull(),
+  previousQuestionId: text('previous_question_id'), previousAnswerOrder: text('previous_answer_order'),
 }, t => [unique('placement_position').on(t.examId, t.version, t.questionNumber),
   unique('placement_question_id').on(t.id, t.questionId),
   check('placement_number_positive', sql`${t.questionNumber} > 0`),

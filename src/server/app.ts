@@ -11,9 +11,11 @@ import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
 import { prepareExport, ExportError } from './export.js';
 import { registerCreationAuth, type CreationOidcOptions } from './creation-auth.js';
 import { attachCollaboration } from './collaboration.js';
-import { WorkbookStore, MissingExam, InvalidPosition } from '../storage/workbook.js';
+import { previewLink } from './placement-links.js';
+import { WorkbookStore, MissingExam, InvalidPosition, LinkConflict } from '../storage/workbook.js';
 export const hashCapability = (value: string) => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
+const position = z.object({ version: versionSchema, number: z.number().int().positive() }).strict();
 const params = z.object({ id: z.string().uuid() });
 const escapeHtml = (value: string) =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -50,6 +52,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
   });
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) return reply.code(400).send({ message: 'Bitte die Eingaben prüfen.', issues: error.issues.map(i => ({ path: i.path, message: i.message })) });
+    if (error instanceof LinkConflict) return reply.code(409).send({ message: error.message });
     if (error instanceof MissingExam) return reply.code(404).send({ message: 'Der Link ist ungültig oder nicht mehr gültig.' });
     if(error instanceof InvalidImage)return reply.code(400).send({message:error.message});
     if (error instanceof InvalidPosition) return reply.code(400).send({ message: error.message||'Diese Fragenposition gehört nicht zur Klausur.' });
@@ -77,6 +80,30 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     const result = await store.openPosition(id, hash, version, number);
     if(result.created) {await collaboration.initialize(id,hash);collaboration.notify(id);}
     return reply.code(result.created ? 201 : 200).send(result);
+  });
+  app.post('/api/exams/:id/links/preview', async request => {
+    const {id} = params.parse(request.params), hash = access(request.headers.authorization);
+    const input = z.object({position, source: position}).strict().parse(request.body);
+    await store.get(id, hash);
+    await collaboration.persistExam(id);
+    return previewLink(store, id, hash, input.position, input.source);
+  });
+  app.post('/api/exams/:id/links', async request => {
+    const {id} = params.parse(request.params), hash = access(request.headers.authorization);
+    const input = z.discriminatedUnion('kind', [
+      z.object({kind: z.literal('link'), position, source: position, answerOrder: z.array(z.string().uuid()).max(20),
+        fingerprint: z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
+      z.object({kind: z.literal('undo'), position, questionId: z.string().uuid()}).strict(),
+    ]).parse(request.body);
+    if (input.kind === 'undo') {
+      await store.undoLink(id, hash, input.position, input.questionId);
+      collaboration.notify(id);
+      return {status: 'updated'};
+    }
+    const result = await store.linkPosition(id, hash, input.position, input.source, input.answerOrder,
+      input.fingerprint, () => collaboration.currentState(id));
+    collaboration.notify(id);
+    return result;
   });
   app.post('/api/exams/:id/questions/:questionId/answers', async (request,reply) => {
     const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params);

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
 import type { ExamRecord } from './contract.js';
@@ -7,6 +7,14 @@ import type { Connection, DatabaseHandle } from './database.js';
 
 export class MissingExam extends Error {}
 export class InvalidPosition extends Error {}
+export class LinkConflict extends Error {}
+export type Position = { version: Version; number: number };
+export const linkFingerprint = (revision: number, state: Uint8Array) =>
+  createHash('sha256').update(String(revision)).update(':').update(state).digest('hex');
+
+async function lockExam(c: Connection, dialect: DatabaseHandle['dialect'], id: string) {
+  if (dialect === 'postgres') await c.query('SELECT id FROM exams WHERE id = ? FOR UPDATE', [id]);
+}
 export interface CaseRecord {id:string;name:string}
 export interface ImageRecord {id:string;mimeType:string;sizeBytes:number}
 export interface QuestionRecord {
@@ -14,7 +22,7 @@ export interface QuestionRecord {
   answers: { id: string; order: number }[];
   caseId?:string|null; images?:ImageRecord[];
 }
-export interface PlacementRecord { version: Version; number: number; questionId: string }
+export interface PlacementRecord extends Position { questionId: string; answerOrder?: string[]; canUndoLink?: boolean }
 async function readExam(c: Connection, examId: string): Promise<ExamRecord> {
   const r = (await c.query('SELECT id, name, exam_at, question_count, has_cases, revision, created_at FROM exams WHERE id = ? AND deleted_at IS NULL', [examId]))[0];
   if (!r) throw new MissingExam();
@@ -39,8 +47,9 @@ export class WorkbookStore {
     });
   }
   // Authorization and reads/mutations share one transaction. Tokens never reach returned records.
-  private async authorized<T>(id: string, hash: string, work: (c: Connection, exam: ExamRecord) => Promise<T>): Promise<T> {
+  private async authorized<T>(id: string, hash: string, work: (c: Connection, exam: ExamRecord) => Promise<T>, consistentRead = false): Promise<T> {
     return this.db.transaction(async c => {
+      if (consistentRead && this.db.dialect === 'postgres') await c.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const rows = await c.query(`SELECT id FROM exams WHERE id = ? AND edit_token_hash = ? AND deleted_at IS NULL`, [id, hash]);
       if (!rows.length) throw new MissingExam();
       return work(c, await readExam(c, id));
@@ -53,20 +62,110 @@ export class WorkbookStore {
     });
   }
   async get(id: string, hash: string) {
-    return this.authorized(id, hash, async (c, exam) => ({ exam,
-      generation: String((await c.query('SELECT generation FROM documents WHERE exam_id = ?', [id]))[0]!.generation),
-      questions: await this.questions(c, id),
-      cases:(await c.query('SELECT id, name FROM cases WHERE exam_id = ? ORDER BY id',[id])).map(r=>({id:String(r.id),name:String(r.name)})),
-      placements: (await c.query('SELECT version, question_number, question_id FROM placements WHERE exam_id = ? ORDER BY version, question_number', [id]))
-        .map(p => ({ version: p.version as Version, number: Number(p.question_number), questionId: String(p.question_id) })),
-    }));
+    return this.authorized(id, hash, async (c, exam) => {
+      const rows = await c.query('SELECT * FROM placements WHERE exam_id = ? ORDER BY version, question_number', [id]);
+      const orders = await c.query('SELECT pa.placement_id, pa.answer_id FROM placement_answers pa JOIN placements p ON p.id = pa.placement_id WHERE p.exam_id = ? ORDER BY pa.position', [id]);
+      const questionIds = new Set(rows.map(p => p.question_id));
+      return {
+        exam,
+        generation: String((await c.query('SELECT generation FROM documents WHERE exam_id = ?', [id]))[0]!.generation),
+        questions: (await this.questions(c, id)).filter(q => questionIds.has(q.id)),
+        cases: (await c.query('SELECT id, name FROM cases WHERE exam_id = ? ORDER BY id', [id])).map(r => ({id:String(r.id),name:String(r.name)})),
+        placements: rows.map((p): PlacementRecord => {
+          const order = orders.filter(o => o.placement_id === p.id).map(o => String(o.answer_id));
+          return { version: p.version as Version, number: Number(p.question_number), questionId: String(p.question_id),
+            ...(order.length ? {answerOrder: order} : {}), ...(p.previous_answer_order !== null ? {canUndoLink: true} : {}) };
+        }),
+      };
+    }, true);
   }
+
+  async linkPosition(id: string, hash: string, position: Position, source: Position, answerOrder: string[],
+    fingerprint: string, liveState: () => Uint8Array | undefined) {
+    return this.authorized(id, hash, async (c, exam) => {
+      try {
+        validatePosition(exam, position.version, position.number);
+        validatePosition(exam, source.version, source.number);
+      } catch { throw new InvalidPosition('Diese Fragenposition gehört nicht zur Klausur.'); }
+      if (position.version === source.version) throw new InvalidPosition('Wähle eine Frage aus einer anderen Version.');
+      await lockExam(c, this.db.dialect, id);
+      const target = (await c.query('SELECT * FROM placements WHERE exam_id = ? AND version = ? AND question_number = ?', [id, position.version, position.number]))[0];
+      const original = (await c.query('SELECT * FROM placements WHERE exam_id = ? AND version = ? AND question_number = ?', [id, source.version, source.number]))[0];
+      if (!original) throw new LinkConflict('Die ausgewählte Frage ist nicht mehr verfügbar.');
+      const questionId = String(original.question_id);
+      const sameVersion = await c.query('SELECT id FROM placements WHERE exam_id = ? AND version = ? AND question_id = ?', [id, position.version, questionId]);
+      if (sameVersion.length) throw new LinkConflict('Diese Frage ist in dieser Version schon verknüpft.');
+      const answers = await c.query('SELECT id FROM answers WHERE question_id = ?', [questionId]);
+      const answerIds = new Set(answers.map(a => a.id));
+      if (answerOrder.length !== answerIds.size || new Set(answerOrder).size !== answerIds.size ||
+        answerOrder.some(answer => !answerIds.has(answer))) throw new LinkConflict('Die Antwortmöglichkeiten haben sich geändert. Bitte erneut vergleichen.');
+      if (target) {
+        const aliases = await c.query('SELECT id FROM placements WHERE exam_id = ? AND question_id = ?', [id, target.question_id]);
+        if (target.previous_answer_order !== null || aliases.length !== 1) {
+          throw new LinkConflict('Löse zuerst die bestehende Verknüpfung dieser Position.');
+        }
+      }
+      const previousOrder = target ? await c.query('SELECT answer_id FROM placement_answers WHERE placement_id = ? ORDER BY position', [target.id]) : [];
+      const revision = Number((await c.query('SELECT revision FROM exams WHERE id = ?', [id]))[0]!.revision);
+      const document = (await c.query('SELECT state FROM documents WHERE exam_id = ?', [id]))[0]!;
+      const checkFingerprint = () => {
+        if (fingerprint !== linkFingerprint(revision, liveState() ?? document.state as Uint8Array)) {
+          throw new LinkConflict('Die Klausur wurde inzwischen bearbeitet. Bitte erneut vergleichen.');
+        }
+      };
+      checkFingerprint();
+
+      const placementId = target ? String(target.id) : randomUUID();
+      const savedOrder = JSON.stringify(previousOrder.map(row => row.answer_id));
+      if (target) {
+        await c.query('DELETE FROM placement_answers WHERE placement_id = ?', [placementId]);
+        await c.query('UPDATE placements SET question_id = ?, previous_question_id = ?, previous_answer_order = ? WHERE id = ?',
+          [questionId, target.question_id, savedOrder, placementId]);
+      } else {
+        await c.query('INSERT INTO placements (id, exam_id, version, question_number, question_id, previous_answer_order) VALUES (?, ?, ?, ?, ?, ?)',
+          [placementId, id, position.version, position.number, questionId, savedOrder]);
+      }
+      await this.writePlacementOrder(c, placementId, questionId, answerOrder);
+      await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
+      checkFingerprint();
+      return { questionId };
+    });
+  }
+
+  async undoLink(id: string, hash: string, position: Position, expectedQuestionId: string) {
+    return this.authorized(id, hash, async c => {
+      await lockExam(c, this.db.dialect, id);
+      const row = (await c.query('SELECT * FROM placements WHERE exam_id = ? AND version = ? AND question_number = ?', [id, position.version, position.number]))[0];
+      if (!row || row.previous_answer_order === null || row.question_id !== expectedQuestionId) {
+        throw new LinkConflict('Diese Verknüpfung hat sich inzwischen geändert.');
+      }
+      const remaining = await c.query('SELECT id FROM placements WHERE exam_id = ? AND question_id = ? AND id <> ?', [id, row.question_id, row.id]);
+      if (!remaining.length) throw new LinkConflict('Diese Position ist die letzte Zuordnung der gemeinsamen Frage.');
+      await c.query('DELETE FROM placement_answers WHERE placement_id = ?', [row.id]);
+      if (row.previous_question_id === null) {
+        await c.query('DELETE FROM placements WHERE id = ?', [row.id]);
+      } else {
+        await c.query('UPDATE placements SET question_id = ?, previous_question_id = NULL, previous_answer_order = NULL WHERE id = ?',
+          [row.previous_question_id, row.id]);
+        await this.writePlacementOrder(c, String(row.id), String(row.previous_question_id), JSON.parse(String(row.previous_answer_order)));
+      }
+      await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
+    });
+  }
+
+  private async writePlacementOrder(c: Connection, placementId: string, questionId: string, answerOrder: string[]) {
+    for (const [index, answerId] of answerOrder.entries()) {
+      await c.query('INSERT INTO placement_answers (placement_id, question_id, answer_id, position) VALUES (?, ?, ?, ?)',
+        [placementId, questionId, answerId, index]);
+    }
+  }
+
   async openPosition(id: string, hash: string, version: Version, number: number) {
     return this.authorized(id, hash, async (c, exam) => {
       try { validatePosition(exam, version, number); } catch { throw new InvalidPosition(); }
       // Per-exam transaction lock gives identical allocation behavior in both engines.
       // SQLite already holds BEGIN IMMEDIATE's writer lock.
-      if (this.db.dialect === 'postgres') await c.query('SELECT id FROM exams WHERE id = ? FOR UPDATE', [id]);
+      await lockExam(c, this.db.dialect, id);
       const existing = (await c.query('SELECT question_id FROM placements WHERE exam_id = ? AND version = ? AND question_number = ?', [id, version, number]))[0];
       if (existing) return { questionId: String(existing.question_id), created: false };
       const questionId = randomUUID();
@@ -108,9 +207,10 @@ export class WorkbookStore {
   async changeAnswers(id: string, hash: string, questionId: string, expectedRevision: number,
     operation: {kind:'correct'; answerId:string|null} | {kind:'add'} | {kind:'remove'; answerId:string}) {
     return this.authorized(id, hash, async c => {
+      await lockExam(c, this.db.dialect, id);
       if (this.db.dialect === 'postgres') await c.query('SELECT id FROM questions WHERE id = ? AND exam_id = ? FOR UPDATE', [questionId, id]);
       const current = (await this.questions(c, id)).find(q => q.id === questionId);
-      if (!current) throw new MissingExam();
+      if (!current || !(await c.query('SELECT id FROM placements WHERE question_id = ?', [questionId])).length) throw new MissingExam();
       if (current.revision !== expectedRevision) return {status:'conflict' as const, current};
       if (operation.kind !== 'add' && operation.answerId !== null && !current.answers.some(a => a.id === operation.answerId)) throw new InvalidPosition();
       if (operation.kind === 'correct') {
@@ -142,7 +242,7 @@ export class WorkbookStore {
       const access=(await c.query('SELECT id FROM exams WHERE id = ? AND edit_token_hash = ? AND deleted_at IS NULL',[id,hash]))[0];
       if(!access)throw new MissingExam();
       return {exam:await readExam(c,id),
-        questions:await c.query('SELECT * FROM questions WHERE exam_id = ? AND deleted_at IS NULL ORDER BY id',[id]),
+        questions:await c.query('SELECT q.* FROM questions q WHERE q.exam_id = ? AND q.deleted_at IS NULL AND EXISTS (SELECT 1 FROM placements p WHERE p.question_id = q.id) ORDER BY q.id',[id]),
         answers:await c.query('SELECT a.* FROM answers a JOIN questions q ON a.question_id = q.id WHERE q.exam_id = ? ORDER BY a.canonical_order',[id]),
         cases:await c.query('SELECT * FROM cases WHERE exam_id = ? ORDER BY id',[id]),
         images:await c.query('SELECT i.* FROM images i JOIN questions q ON i.question_id = q.id WHERE q.exam_id = ?',[id]),
@@ -155,7 +255,8 @@ export class WorkbookStore {
 
   async addImage(id:string,hash:string,questionId:string,image:{storageKey:string;mimeType:string;sizeBytes:number}) {
     return this.authorized(id,hash,async c=>{
-      const rows=await c.query(`SELECT id FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]);
+      await lockExam(c, this.db.dialect, id);
+      const rows=await c.query(`SELECT id FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM placements WHERE question_id = questions.id)${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]);
       if(!rows.length)throw new MissingExam();
       const existing=await c.query('SELECT position FROM images WHERE question_id = ?',[questionId]);
       if(existing.length>=8)throw new InvalidPosition('Pro Frage sind höchstens acht Bilder möglich.');
@@ -173,7 +274,8 @@ export class WorkbookStore {
   }
   async removeImage(id:string,hash:string,imageId:string) {
     return this.authorized(id,hash,async c=>{
-      const row=(await c.query('SELECT i.id FROM images i JOIN questions q ON q.id = i.question_id WHERE i.id = ? AND q.exam_id = ?',[imageId,id]))[0];
+      await lockExam(c, this.db.dialect, id);
+      const row=(await c.query('SELECT i.id FROM images i JOIN questions q ON q.id = i.question_id WHERE i.id = ? AND q.exam_id = ? AND EXISTS (SELECT 1 FROM placements WHERE question_id = q.id)',[imageId,id]))[0];
       if(!row)throw new MissingExam();await c.query('DELETE FROM images WHERE id = ?',[imageId]);
       await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?',[id]);
       // Retain private bytes for consistent in-flight exports and future recovery.
@@ -181,8 +283,9 @@ export class WorkbookStore {
   }
   async assignCase(id:string,hash:string,questionId:string,revision:number,operation:{kind:'new';name:string}|{kind:'attach';caseId:string}|{kind:'detach'}) {
     return this.authorized(id,hash,async (c, exam)=>{
+      await lockExam(c, this.db.dialect, id);
       if(!exam.hasCases && operation.kind!=='detach')throw new InvalidPosition('Für diese Klausur sind keine Fallbeschreibungen vorgesehen.');
-      const row=(await c.query(`SELECT revision FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]))[0];
+      const row=(await c.query(`SELECT revision FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM placements WHERE question_id = questions.id)${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]))[0];
       if(!row)throw new MissingExam();if(Number(row.revision)!==revision)return {status:'conflict' as const};
       let caseId:string|null=null;
       if(operation.kind==='new'){caseId=randomUUID();await c.query('INSERT INTO cases (id,exam_id,name) VALUES (?, ?, ?)',[caseId,id,operation.name]);}

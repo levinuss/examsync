@@ -16,11 +16,11 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 it('enforces one canonical question per exam/version/position and exam isolation', () => {
-  db.exec("INSERT INTO placements VALUES ('p1','exam1','A',1,'q1')");
-  expect(() => db.exec("INSERT INTO placements VALUES ('p2','exam1','A',1,'q1')")).toThrow();
-  expect(() => db.exec("INSERT INTO placements VALUES ('p3','exam1','A',2,'q2')")).toThrow();
-  expect(() => db.exec("INSERT INTO placements VALUES ('p4','exam1','B',2,'q1')")).toThrow();
-  expect(() => db.exec("INSERT INTO placements VALUES ('p5','exam1','A',0,'q1')")).toThrow();
+  db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p1','exam1','A',1,'q1')");
+  expect(() => db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p2','exam1','A',1,'q1')")).toThrow();
+  expect(() => db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p3','exam1','A',2,'q2')")).toThrow();
+  expect(() => db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p4','exam1','B',2,'q1')")).toThrow();
+  expect(() => db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p5','exam1','A',0,'q1')")).toThrow();
 });
 it('rejects foreign correct answers and preserves binary collaborative state', () => {
   db.exec("INSERT INTO answers VALUES ('a1','q1',0), ('a2','q2',0)");
@@ -33,7 +33,7 @@ it('rejects foreign correct answers and preserves binary collaborative state', (
   expect(Buffer.from(state)).toEqual(bytes);
 });
 it('prevents cross-question answer orders and cross-exam case references', () => {
-  db.exec("INSERT INTO placements VALUES ('p1','exam1','A',1,'q1')");
+  db.exec("INSERT INTO placements (id,exam_id,version,question_number,question_id) VALUES ('p1','exam1','A',1,'q1')");
   db.exec("INSERT INTO answers VALUES ('a1','q1',0), ('a2','q2',0)");
   db.exec("INSERT INTO placement_answers VALUES ('p1','q1','a1',0)");
   expect(() => db.exec("INSERT INTO placement_answers VALUES ('p1','q1','a2',1)")).toThrow();

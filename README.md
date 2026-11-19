@@ -97,7 +97,14 @@ The app authors MC questions only. Flashcard authoring, manual answer reordering
 archive import are outside scope. Upstream archive fixtures still exercise the OMC
 format, including card content; the fixture converter lives only in tests.
 
-Duplicate linking, full-project snapshots/backup/restore, bounded retained-media
+In an exam with multiple versions, use **Mit anderer Version verknüpfen** to
+compare two positions. Choose the question to share and match its answers to
+the letters on the other paper. Edits then appear in both versions. Use
+**Verknüpfung lösen** on the linked position to restore its previous question
+or empty slot. Matching question stems are suggested after normalizing case
+and whitespace. Dismissals are saved in the current browser.
+
+Full-project snapshots/backup/restore, bounded retained-media
 cleanup and capacity testing remain unfinished. Manual phone and OMC review of
 images/cases is the next checkpoint.
 

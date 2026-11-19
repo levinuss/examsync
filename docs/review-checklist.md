@@ -20,6 +20,11 @@ Tailscale network). Refresh existing tabs to load the latest build.
 9. Repeat with versions A/B and on a phone, including the question drawer, long text,
    keyboard opening/closing, and briefly interrupted connectivity.
 
+10. Link an empty position to another version, then compare two filled positions
+    with the same stem. Change the answer mapping so the right answer appears
+    under different letters. Check both version exports and the combined export.
+    Undo the link on the replaced position and verify its original content returns.
+
 ## Verified automatically
 
 - Fresh SQLite schema, capability access/isolation, atomic question allocation and
@@ -42,6 +47,6 @@ Empty questions never appear in an export; meaningful partial questions can stil
 included with warnings. Versioned exams offer either all versions combined or one
 version in question-number order; unversioned exams do not show a redundant choice.
 
-Cross-version duplicate linking, full-project snapshots/backup/restore, retained-media
+Full-project snapshots/backup/restore, retained-media
 cleanup and capacity verification remain. Images and shared-case export need manual
 OMC verification, along with real-phone upload and keyboard checks.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button } from '@mantine/core';
 import { Paperclip, Trash2 } from 'lucide-react';
 import type { ImageRecord } from '../storage/workbook.js';
-function PrivateImage({examId,token,image,onRemove,disabled}:{examId:string;token:string;image:ImageRecord;onRemove:()=>void;disabled:boolean}) {
+export function PrivateImage({examId,token,image,onRemove,disabled}:{examId:string;token:string;image:Pick<ImageRecord,'id'>;onRemove?:()=>void;disabled?:boolean}) {
   const [url,setUrl]=useState(''),[error,setError]=useState('');
   useEffect(()=>{let disposed=false,objectUrl='';const controller=new AbortController();
     void fetch(`/api/exams/${examId}/images/${image.id}`,{headers:{Authorization:`Bearer ${token}`},signal:controller.signal}).then(async response=>{
@@ -10,7 +10,7 @@ function PrivateImage({examId,token,image,onRemove,disabled}:{examId:string;toke
     }).catch(e=>{if(!disposed)setError(e.message);});
     return()=>{disposed=true;controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[examId,token,image.id]);
-  return <figure className="question-image">{url?<a href={url} target="_blank" rel="noreferrer"><img src={url} alt="Bild zur Frage"/></a>:<p>{error||'Bild wird geladen …'}</p>}<Button variant="subtle" color="gray" disabled={disabled} aria-label="Bild entfernen" onClick={onRemove}><Trash2 size={15}/></Button></figure>;
+  return <figure className="question-image">{url?<a href={url} target="_blank" rel="noreferrer"><img src={url} alt="Bild zur Frage"/></a>:<p>{error||'Bild wird geladen …'}</p>}{onRemove&&<Button variant="subtle" color="gray" disabled={disabled} aria-label="Bild entfernen" onClick={onRemove}><Trash2 size={15}/></Button>}</figure>;
 }
 export function QuestionImages({examId,questionId,token,images,disabled,refresh,children,onPendingChange}:{examId:string;questionId:string;token:string;images:ImageRecord[];disabled:boolean;refresh:()=>void;children:React.ReactNode;onPendingChange:(delta:number)=>void}) {
   const input=useRef<HTMLInputElement>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');

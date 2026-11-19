@@ -186,6 +186,56 @@ for (const dialect of ['sqlite','postgres'] as const) {
       expect(result.excludedEmpty).toBe(1);expect(result.archive.questions.map((q:{text:string})=>q.text)).toEqual(['<p>Frage 2</p>','<p>Frage 3</p>']);
       expect(result.warnings).toHaveLength(2);
     });
+    it('links shuffled answer positions, rejects stale comparisons, and restores replaced content',async()=>{
+      const e=await create();
+      const url=`/api/exams/${e.exam.id}`,headers=auth(e.editPath);
+      const a={version:'A',number:12},b={version:'B',number:34};
+      const post=async(path:string,payload:object)=>app.inject({method:'POST',url:url+path,headers,payload});
+      const metadata=async()=>(await app.inject({url,headers})).json();
+      await post('/positions',a);
+      const initial=await metadata(),question=initial.questions[0];
+      const store=new WorkbookStore(db),doc=new Y.Doc();
+      function write(entity:'question'|'answer',id:string,value:string){
+        const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();
+        t.insert(0,value);p.insert(0,[t]);doc.getXmlFragment(fragmentName(entity,id,'text')).insert(0,[p]);
+      }
+      write('question',question.id,'Gemeinsame Frage');
+      const answers=question.answers.map((answer:{id:string})=>answer.id) as string[];
+      answers.forEach((id,index)=>write('answer',id,`Option ${index+1}`));
+      await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
+      await post(`/questions/${question.id}/answers`,{revision:0,operation:{kind:'correct',answerId:answers[1]}});
+
+      const shuffled=[answers[0],answers[2],answers[3],answers[1],answers[4]];
+      const preview=async()=>(await post('/links/preview',{position:b,source:a})).json();
+      const link=(fingerprint:string)=>post('/links',{kind:'link',position:b,source:a,answerOrder:shuffled,fingerprint});
+      let comparison=await preview();
+      expect(comparison.current).toBeNull();
+      expect(comparison.candidate.answers[1]).toMatchObject({text:'Option 2',correct:true});
+      expect((await link(comparison.fingerprint)).statusCode).toBe(200);
+      expect((await metadata()).placements[1]).toMatchObject({questionId:question.id,answerOrder:shuffled,canUndoLink:true});
+      const exportB=(await post('/export',{version:'B'})).json().archive.questions[0];
+      expect(exportB.answers[3].id).toBe(exportB.correct_answer_id);
+      expect((await post('/export',{})).json().archive.questions).toHaveLength(1);
+
+      const undo=()=>post('/links',{kind:'undo',position:b,questionId:question.id});
+      expect((await undo()).statusCode).toBe(200);
+      expect((await metadata()).placements).toHaveLength(1);
+      const existing=(await post('/positions',b)).json().questionId;
+      write('question',existing,'Eigenständiger Entwurf');
+      await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
+      comparison=await preview();
+      expect(comparison.current.stem).toBe('Eigenständiger Entwurf');
+      write('question',existing,'Nach dem Vergleich geändert');
+      await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
+      expect((await link(comparison.fingerprint)).statusCode).toBe(409);
+      expect((await link((await preview()).fingerprint)).statusCode).toBe(200);
+      expect((await post('/export',{})).json().archive.questions).toHaveLength(1);
+      expect((await undo()).statusCode).toBe(200);
+      const restored=(await post('/export',{version:'B'})).json().archive.questions[0];
+      expect(restored.text).toContain('Eigenständiger Entwurf');
+      expect(restored.text).toContain('Nach dem Vergleich geändert');
+      doc.destroy();
+    });
     it('persists the case setting and rejects new cases when disabled',async()=>{
       const created=await app.inject({method:'POST',url:'/api/exams',payload:{name:'Ohne Fälle',questionCount:1,versions:['A'],hasCases:false}});
       expect(created.statusCode).toBe(201);
