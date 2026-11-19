@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, Suspense } from 'react';
+import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router';
 import { MantineProvider, ActionIcon, Button, TextInput, NumberInput, Radio, Checkbox, Group, Stack, Alert, Modal, Select, Badge, Drawer, Progress, SegmentedControl, Accordion, Skeleton, createTheme } from '@mantine/core';
 import { BookOpen, ArrowRight, Share2, HelpCircle, Check, ChevronLeft, ChevronRight, ArrowUpRight, List, Download, Link2, FileCheck2, Users, CircleDashed } from 'lucide-react';
@@ -86,6 +86,15 @@ function Workbook({id}:{id:string}) {
   useEffect(()=>{if(state?.created)navigate(`${location.pathname}${location.hash}`,{replace:true,state:null});},[state?.created,location.pathname,location.hash,navigate]);
   const [sharing,setSharing]=useState(Boolean(state?.created)),[copied,setCopied]=useState(''),[help,setHelp]=useState(false),[drawer,setDrawer]=useState(false);
   const [version,setVersion]=useState<Version|null>(()=>readLocal<Version|null>(`examsync:version:${id}`,null));
+  const headingRef=useRef<HTMLDivElement>(null);
+  const scrollAfterNavigation=useRef(false);
+  useLayoutEffect(()=>{
+    if (!scrollAfterNavigation.current) return;
+    scrollAfterNavigation.current=false;
+    if (window.matchMedia('(max-width: 650px)').matches) {
+      headingRef.current?.scrollIntoView({block:'start',behavior:'instant'});
+    }
+  });
   const positionKey=`examsync:questions:${id}`;
   const [lastQuestions,setLastQuestions]=useState(()=>readLocal<Partial<Record<Version,number>>>(positionKey,{}));
   const [filter,setFilter]=useState('all'),[statuses,setStatuses]=useState<Record<string,QuestionProgress>>({});
@@ -113,12 +122,13 @@ function Workbook({id}:{id:string}) {
   const active=questions.find(q=>q.id===position(selected)?.questionId);
   function selectQuestion(number:number){
     if(!effectiveVersion)return;
+    scrollAfterNavigation.current=true;
     const next={...lastQuestions,[effectiveVersion]:number};
     setLastQuestions(next);
     saveLocal(positionKey,next);
     setDrawer(false);
   }
-  function chooseVersion(v:string|null){setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);}
+  function chooseVersion(v:string|null){scrollAfterNavigation.current=Boolean(v);setDrawer(false);setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);}
   const navigation=<><div className="nav-heading"><h2>Fragenübersicht</h2><Badge variant="light" color="gray">{exam.questionCount}</Badge></div>{exam.versions.length>1&&<Select label="Meine Klausurversion" description="Wie auf deinem Klausurbogen." mb="lg" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={effectiveVersion} onChange={chooseVersion}/>}
     <div className="coverage"><div><strong>{complete} von {exam.questionCount}</strong><span>vollständig</span></div><Progress value={100*complete/exam.questionCount} size={5} mt="sm"/><p>Inhalte ergänzen und eine richtige Antwort auswählen.</p></div>
     <SegmentedControl fullWidth size="xs" value={filter} onChange={setFilter} data={[{value:'all',label:'Alle'},{value:'open',label:'Offen'},{value:'complete',label:'Vollständig'}]}/>
@@ -131,7 +141,7 @@ function Workbook({id}:{id:string}) {
         <ActionIcon variant="default" size={44} aria-label="Vorherige Frage" disabled={selected===1} onClick={()=>selectQuestion(selected-1)}><ChevronLeft size={19}/></ActionIcon>
         <Button variant="default" leftSection={<List size={17}/>} onClick={()=>setDrawer(true)}>{effectiveVersion!=='unversioned' && `${effectiveVersion} · `}Frage {selected} / {exam.questionCount}</Button>
         <ActionIcon variant="default" size={44} aria-label="Nächste Frage" disabled={selected===exam.questionCount} onClick={()=>selectQuestion(selected+1)}><ChevronRight size={19}/></ActionIcon>
-      </nav><div className="question-heading"><div><p className="eyebrow">{effectiveVersion==='unversioned'?'REKONSTRUKTION':`VERSION ${effectiveVersion}`}</p><h2>Frage {selected.toString().padStart(2,'0')}</h2></div><Badge color="gray" variant="outline">{progressLabels[progress(selected)]}</Badge></div>
+      </nav><div ref={headingRef} className="question-heading"><div><p className="eyebrow">{effectiveVersion==='unversioned'?'REKONSTRUKTION':`VERSION ${effectiveVersion}`}</p><h2>Frage {selected.toString().padStart(2,'0')}</h2></div><Badge color="gray" variant="outline">{progressLabels[progress(selected)]}</Badge></div>
       <Failure error={allocate.error}/>{!active&&<div className="empty-question"><span className="empty-icon"><CircleDashed size={30} strokeWidth={1.3}/></span><h3>Noch kein Inhalt.</h3><p>Öffne Frage {selected}, um mit der Eingabe zu beginnen.</p><Button loading={allocate.isPending} disabled={!connected} rightSection={<ArrowRight size={17}/>} onClick={()=>allocate.mutate({version:effectiveVersion,number:selected})}>Frage {selected} bearbeiten</Button><span className="muted"></span></div>}
       <Suspense fallback={<p role="status">Editor wird geladen …</p>}><QuestionEditor position={{version:effectiveVersion,number:selected}} hasCases={exam.hasCases} cases={cases} placements={placements} versions={exam.versions} examId={id!} generation={generation} token={token} question={active} questions={questions} refresh={refresh} onProgress={onProgress} onConnection={onConnection} exportRequest={exportRequest}/></Suspense>
       <div className="question-actions"><Button variant="subtle" color="gray" disabled={selected===1} leftSection={<ChevronLeft size={17}/>} onClick={()=>selectQuestion(selected-1)}>Zurück</Button><span>{selected} / {exam.questionCount}</span><Button variant="subtle" color="gray" disabled={selected===exam.questionCount} rightSection={<ChevronRight size={17}/>} onClick={()=>selectQuestion(selected+1)}>Weiter</Button></div></section></div>}

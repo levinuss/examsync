@@ -20,7 +20,7 @@ const sockets:WebSocket[]=[];
 beforeEach(async()=>{
   sockets.length=0;
   localStorage.clear();window.history.replaceState(null,'','/');
-  Object.defineProperty(window,'matchMedia',{configurable:true,value:vi.fn((query:string)=>({matches:query.includes('prefers-reduced-motion'),media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()}))});
+  Object.defineProperty(window,'matchMedia',{configurable:true,value:vi.fn((query:string)=>({matches:query.includes('prefers-reduced-motion') || query==='(max-width: 650px)',media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()}))});
   vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});
   Element.prototype.scrollIntoView=vi.fn();
   Range.prototype.getClientRects=()=>[] as unknown as DOMRectList;
@@ -156,7 +156,11 @@ it('restores the last question separately for each version after reload',async()
   await chooseVersion('A');
   await user.click(screen.getByRole('button',{name:'Frage 3, Leer'}));
   await chooseVersion('B');
+  const heading=screen.getByRole('heading',{name:'Frage 01'}).closest('.question-heading')!;
+  const scroll=vi.spyOn(heading,'scrollIntoView');
   await user.click(screen.getByRole('button',{name:'Frage 7, Leer'}));
+  expect(scroll).toHaveBeenCalledWith({block:'start',behavior:'instant'});
+  scroll.mockClear();
   const start=screen.getByRole('button',{name:'Frage 7 bearbeiten'}) as HTMLButtonElement;
   await waitFor(()=>expect(start.disabled).toBe(false));
   await user.click(start);
@@ -170,6 +174,7 @@ it('restores the last question separately for each version after reload',async()
   await screen.findByText('Gespeichert',{exact:true},{timeout:7000});
   expect(screen.getByRole('textbox',{name:'Fragentext'})).toBe(field);
   expect(screen.getByRole('heading',{name:'Frage 07'})).toBeTruthy();
+  expect(scroll).not.toHaveBeenCalled();
   view.unmount();
   const reloaded=render(<StrictMode><App/></StrictMode>);
   await screen.findByRole('heading',{name:'Frage 07'});
