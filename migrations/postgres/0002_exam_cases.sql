@@ -1,0 +1,1 @@
+ALTER TABLE "exams" ADD COLUMN "has_cases" boolean DEFAULT true NOT NULL;

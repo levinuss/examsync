@@ -5,6 +5,7 @@ type Constraint = ReturnType<typeof check> | ReturnType<ReturnType<typeof unique
 
 export const exams = pgTable('exams', {
   id: text('id').primaryKey(), name: text('name').notNull(), examAt: text('exam_at'),
+  hasCases: boolean('has_cases').notNull().default(true),
   questionCount: integer('question_count').notNull(), revision: integer('revision').notNull().default(0),
   editTokenHash: text('edit_token_hash').notNull(),
   createdAt: text('created_at').notNull(), deletedAt: text('deleted_at'),

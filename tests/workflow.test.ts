@@ -165,7 +165,7 @@ for (const dialect of ['sqlite','postgres'] as const) {
       const exported=await app.inject({method:'POST',url:`/api/exams/${exam.exam.id}/export`,headers,payload:{version:'A'}});
       expect(exported.statusCode).toBe(200);
       const result=exported.json(),question=result.archive.questions[0];
-      expect(result.filename).toMatch(/\.omcarchive\.json$/);expect(result.warnings).toEqual([]);
+      expect(result.filename).toMatch(/\.omcarchive\.json$/);expect(result.warnings).toHaveLength(1);
       expect(question.text).toContain('<strong>');expect(question.answers).toHaveLength(2);
       expect(question.correct_answer_id).toBe(question.answers[1].id);
       expect(question.needs_review).toBe(false);expect(question.is_invalid).toBe(false);
@@ -185,6 +185,19 @@ for (const dialect of ['sqlite','postgres'] as const) {
       const result=(await app.inject({method:'POST',url:`/api/exams/${e.exam.id}/export`,headers,payload:{}})).json();
       expect(result.excludedEmpty).toBe(1);expect(result.archive.questions.map((q:{text:string})=>q.text)).toEqual(['<p>Frage 2</p>','<p>Frage 3</p>']);
       expect(result.warnings).toHaveLength(2);
+    });
+    it('persists the case setting and rejects new cases when disabled',async()=>{
+      const created=await app.inject({method:'POST',url:'/api/exams',payload:{name:'Ohne Fälle',questionCount:1,versions:['A'],hasCases:false}});
+      expect(created.statusCode).toBe(201);
+      const {exam,editPath}=created.json(),headers=auth(editPath);
+      const url=`/api/exams/${exam.id}`;
+      const opened=await app.inject({method:'POST',url:`${url}/positions`,headers,payload:{version:'A',number:1}});
+      const {questionId}=opened.json();
+      const assigned=await app.inject({method:'POST',url:`${url}/questions/${questionId}/case`,headers,payload:{revision:0,operation:{kind:'new',name:'Fall'}}});
+      expect(assigned.statusCode).toBe(400);
+      const metadata=(await app.inject({url,headers})).json();
+      expect(metadata.exam.hasCases).toBe(false);
+      expect(metadata.cases).toEqual([]);
     });
     it('validates inputs, blocks foreign origins, and rate-limits anonymous creation', async () => {
       expect((await app.inject({method:'POST',url:'/api/exams',payload:{name:'',questionCount:0,versions:[]}})).statusCode).toBe(400);

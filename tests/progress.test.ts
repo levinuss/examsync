@@ -4,10 +4,10 @@ import { questionProgress } from '../src/client/progress.js';
 import { fragmentName } from '../src/domain/exam.js';
 import type { QuestionRecord } from '../src/storage/workbook.js';
 const questionId='550e8400-e29b-41d4-a716-446655440000';
-const a='550e8400-e29b-41d4-a716-446655440001',b='550e8400-e29b-41d4-a716-446655440002',c='550e8400-e29b-41d4-a716-446655440003';
+const a='550e8400-e29b-41d4-a716-446655440001',b='550e8400-e29b-41d4-a716-446655440002',c='550e8400-e29b-41d4-a716-446655440003',d='550e8400-e29b-41d4-a716-446655440004',e='550e8400-e29b-41d4-a716-446655440005';
 it('distinguishes untouched placeholders, partial answers and completeness without asserting correctness',()=>{
   const doc=new Y.Doc();
-  const question:QuestionRecord={id:questionId,type:'mc',revision:0,correctAnswerId:null,answers:[a,b,c].map((id,order)=>({id,order}))};
+  const question:QuestionRecord={id:questionId,type:'mc',revision:0,correctAnswerId:null,answers:[a,b,c,d,e].map((id,order)=>({id,order}))};
   const write=(entity:'question'|'answer',id:string,field:'text'|'hint',text:string)=>{
     const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();t.insert(0,text);p.insert(0,[t]);doc.getXmlFragment(fragmentName(entity,id,field)).insert(0,[p]);
   };
@@ -16,9 +16,12 @@ it('distinguishes untouched placeholders, partial answers and completeness witho
   expect(questionProgress(doc,question)).toBe('started');
   write('answer',a,'text','Eine Antwort');write('answer',b,'text','Andere Antwort');
   expect(questionProgress(doc,question)).toBe('started');
-  question.correctAnswerId=b;expect(questionProgress(doc,question)).toBe('complete');
-  // Untouched fifth/third rows are placeholders; a partial row with feedback is not.
+  question.correctAnswerId=b;expect(questionProgress(doc,question)).toBe('started');
   write('answer',c,'hint','Begründung, aber noch kein Antworttext');
+  expect(questionProgress(doc,question)).toBe('started');
+  for(const id of [c,d,e])write('answer',id,'text','Weitere Antwort');
+  expect(questionProgress(doc,question)).toBe('complete');
+  question.answers.pop();
   expect(questionProgress(doc,question)).toBe('started');
   doc.destroy();
 });

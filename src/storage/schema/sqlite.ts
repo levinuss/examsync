@@ -4,6 +4,7 @@ type Constraint = ReturnType<typeof check> | ReturnType<ReturnType<typeof unique
 
 export const exams = sqliteTable('exams', {
   id: text('id').primaryKey(), name: text('name').notNull(), examAt: text('exam_at'),
+  hasCases: integer('has_cases', { mode: 'boolean' }).notNull().default(true),
   questionCount: integer('question_count').notNull(), revision: integer('revision').notNull().default(0),
   editTokenHash: text('edit_token_hash').notNull(),
   createdAt: text('created_at').notNull(), deletedAt: text('deleted_at'),

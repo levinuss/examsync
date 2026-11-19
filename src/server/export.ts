@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/core';
 import { generateHTML } from '@tiptap/html/server';
 import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { authoringExtensions } from '../editor/extensions.js';
-import { fragmentName } from '../domain/exam.js';
+import { fragmentName, isQuestionComplete } from '../domain/exam.js';
 import { archiveFilename, exportArchive, sanitize, type MaterializedExam, type Version } from '../omc/archive.js';
 import type { WorkbookStore } from '../storage/workbook.js';
 import { encodeOmcImage, type PrivateMedia } from './media.js';
@@ -29,7 +29,8 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
     let embeddedBytes=0;
     for(const q of scoped){
       const qid=String(q.id),stem=text('question',qid,'text'),hint=text('question',qid,'hint'),comment=text('question',qid,'comment');
-      const answers=snapshot.answers.filter(a=>a.question_id===qid).map(a=>({id:String(a.id),text:text('answer',String(a.id),'text'),hint:text('answer',String(a.id),'hint')})).filter(a=>a.text!==null||a.hint!==null||a.id===q.correct_answer_id);
+      const allAnswers=snapshot.answers.filter(a=>a.question_id===qid).map(a=>({id:String(a.id),text:text('answer',String(a.id),'text'),hint:text('answer',String(a.id),'hint')}));
+      const answers=allAnswers.filter(a=>a.text!==null||a.hint!==null||a.id===q.correct_answer_id);
       const sourceImages=snapshot.images.filter(i=>i.question_id===qid);
       if(!stem&&!hint&&!comment&&!sourceImages.length&&!answers.some(a=>a.text!==null||a.hint!==null)){excludedEmpty++;continue;}
       const images:MaterializedExam['questions'][number]['images']=[];
@@ -42,7 +43,7 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       }
       const positions=snapshot.placements.filter(p=>p.question_id===qid);
       const label=positions.map(p=>p.version==='unversioned'?`Frage ${p.question_number}`:`${p.version}/${p.question_number}`).join(', ');
-      if(!stem||!q.correct_answer_id||answers.length<2||answers.some(a=>!a.text))warnings.push(`${label}: Frage oder Antworten sind noch unvollständig.`);
+      if(!isQuestionComplete(Boolean(stem),allAnswers.map(a=>Boolean(a.text)),allAnswers.findIndex(a=>a.id===q.correct_answer_id))||answers.some(a=>!a.text))warnings.push(`${label}: Frage oder Antworten sind noch unvollständig.`);
       questions.push({id:qid,type:'mc',text:stem,hint,comment,case_id:q.case_id as string|null,correct_answer_id:q.correct_answer_id as string|null,needs_review:Boolean(q.needs_review),is_invalid:Boolean(q.is_invalid),answers,images});
     }
     if(!questions.length)throw new ExportError('Es sind noch keine Fragen mit Inhalt vorhanden. Leere Fragen werden nicht exportiert.');

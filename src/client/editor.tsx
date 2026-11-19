@@ -15,7 +15,8 @@ export function TextField({session,entity,id,field,label,limit=2000,description,
   const [formatting,setFormatting]=useState(false);
   const [length,setLength]=useState(0);
   const editor=useEditor({extensions:collaborativeExtensions(session.doc,fragmentName(entity,id,field)),
-    editable:!session.revoked,editorProps:{attributes:{'aria-labelledby':labelId,role:'textbox','aria-multiline':'true'},
+    editable:!session.revoked,editorProps:{attributes:{'aria-labelledby':labelId,role:'textbox','aria-multiline':'true',
+      ...((entity==='question'||entity==='answer')&&field==='text'?{'data-primary-field':'true'}:{})},
       transformPastedHTML(html) {
         const parsed=new DOMParser().parseFromString(html,'text/html');
         parsed.querySelectorAll('script,style,iframe,img,svg,object').forEach(n=>n.remove());

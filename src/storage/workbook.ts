@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
-import { createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
+import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
 import type { ExamRecord } from './contract.js';
 import type { Version } from '../omc/archive.js';
 import type { Connection, DatabaseHandle } from './database.js';
@@ -16,11 +16,11 @@ export interface QuestionRecord {
 }
 export interface PlacementRecord { version: Version; number: number; questionId: string }
 async function readExam(c: Connection, examId: string): Promise<ExamRecord> {
-  const r = (await c.query('SELECT id, name, exam_at, question_count, revision, created_at FROM exams WHERE id = ? AND deleted_at IS NULL', [examId]))[0];
+  const r = (await c.query('SELECT id, name, exam_at, question_count, has_cases, revision, created_at FROM exams WHERE id = ? AND deleted_at IS NULL', [examId]))[0];
   if (!r) throw new MissingExam();
   const versions = await c.query('SELECT version FROM exam_versions WHERE exam_id = ? ORDER BY version', [examId]);
   return { id: String(r.id), name: String(r.name), examAt: r.exam_at as string | null,
-    questionCount: Number(r.question_count), revision: Number(r.revision), createdAt: String(r.created_at),
+    questionCount: Number(r.question_count), hasCases: Boolean(r.has_cases), revision: Number(r.revision), createdAt: String(r.created_at),
     versions: versions.map(v => v.version as Version) };
 }
 export class WorkbookStore {
@@ -29,8 +29,8 @@ export class WorkbookStore {
     const parsed = createExamSchema.parse(input);
     return this.db.transaction(async c => {
       const id = randomUUID(), now = new Date().toISOString();
-      await c.query('INSERT INTO exams (id, name, exam_at, question_count, edit_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, parsed.name, parsed.examAt, parsed.questionCount, editHash, now]);
+      await c.query('INSERT INTO exams (id, name, exam_at, question_count, has_cases, edit_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, parsed.name, parsed.examAt, parsed.questionCount, this.db.dialect === 'sqlite' ? Number(parsed.hasCases) : parsed.hasCases, editHash, now]);
       for (const version of parsed.versions) await c.query('INSERT INTO exam_versions (exam_id, version) VALUES (?, ?)', [id, version]);
       const doc = new Y.Doc();
       const state = Buffer.from(Y.encodeStateAsUpdate(doc)); doc.destroy();
@@ -71,7 +71,7 @@ export class WorkbookStore {
       if (existing) return { questionId: String(existing.question_id), created: false };
       const questionId = randomUUID();
       await c.query('INSERT INTO questions (id, exam_id) VALUES (?, ?)', [questionId, id]);
-      for (let i = 0; i < 5; i++) await c.query('INSERT INTO answers (id, question_id, canonical_order) VALUES (?, ?, ?)', [randomUUID(), questionId, i]);
+      for (let i = 0; i < STANDARD_ANSWER_COUNT; i++) await c.query('INSERT INTO answers (id, question_id, canonical_order) VALUES (?, ?, ?)', [randomUUID(), questionId, i]);
       await c.query('INSERT INTO placements (id, exam_id, version, question_number, question_id) VALUES (?, ?, ?, ?, ?)', [randomUUID(), id, version, number, questionId]);
       await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?', [id]);
       return { questionId, created: true };
@@ -180,7 +180,8 @@ export class WorkbookStore {
     });
   }
   async assignCase(id:string,hash:string,questionId:string,revision:number,operation:{kind:'new';name:string}|{kind:'attach';caseId:string}|{kind:'detach'}) {
-    return this.authorized(id,hash,async c=>{
+    return this.authorized(id,hash,async (c, exam)=>{
+      if(!exam.hasCases && operation.kind!=='detach')throw new InvalidPosition('Für diese Klausur sind keine Fallbeschreibungen vorgesehen.');
       const row=(await c.query(`SELECT revision FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]))[0];
       if(!row)throw new MissingExam();if(Number(row.revision)!==revision)return {status:'conflict' as const};
       let caseId:string|null=null;

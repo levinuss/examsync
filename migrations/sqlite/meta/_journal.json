@@ -15,6 +15,13 @@
       "when": 1794175309582,
       "tag": "0001_thin_ben_parker",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795035794846,
+      "tag": "0002_exam_cases",
+      "breakpoints": true
     }
   ]
 }

@@ -41,6 +41,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   const user=userEvent.setup();const view=render(<StrictMode><App/></StrictMode>);
   await user.type(screen.getByRole('textbox',{name:'Klausurname'}),'Review-Klausur');
   await user.click(screen.getByRole('radio',{name:'Nein, nur eine'}));
+  await user.click(screen.getByRole('checkbox',{name:'Die Klausur enthält Fallbeschreibungen'}));
   await user.click(screen.getByRole('button',{name:'Klausur anlegen'}));
   const dialog=await screen.findByRole('dialog',{name:'Eure Klausur ist angelegt'});
   const link=within(dialog).getByRole('textbox',{name:'Gemeinsamer Bearbeitungslink'}) as HTMLInputElement;
@@ -49,11 +50,24 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   await user.click(within(dialog).getByRole('button',{name:'Schließen'}));
   const start=await screen.findByRole('button',{name:'Frage 1 bearbeiten'});
   await waitFor(()=>expect((start as HTMLButtonElement).disabled).toBe(false),{timeout:4000});await user.click(start);
-  await screen.findByRole('textbox',{name:'Fragentext'});
+  const stemField=await screen.findByRole('textbox',{name:'Fragentext'});
+  stemField.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('textbox',{name:'Antwort A – Text'}));
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('textbox',{name:'Antwort B – Text'}));
+  await user.tab({shift:true});
+  expect(document.activeElement).toBe(screen.getByRole('textbox',{name:'Antwort A – Text'}));
+  await user.keyboard('{Escape}');
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getAllByText('Antworthinweis',{selector:'summary'})[0]);
   await act(async()=>{
     editor('Fragentext').commands.insertContent('<p>Welche Aussage ist <strong>nicht</strong> richtig?</p>');
     editor('Antwort A – Text').commands.insertContent('Eine Antwort');
     editor('Antwort B – Text').commands.insertContent('Andere Antwort');
+    editor('Antwort C – Text').commands.insertContent('Antwort drei');
+    editor('Antwort D – Text').commands.insertContent('Antwort vier');
+    editor('Antwort E – Text').commands.insertContent('Antwort fünf');
   });
   await user.click(screen.getByRole('radio',{name:'Antwort B als richtig markieren'}));
   await waitFor(()=>expect((screen.getByRole('radio',{name:'Antwort B als richtig markieren'}) as HTMLInputElement).checked).toBe(true));
@@ -116,7 +130,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   expect(downloadedName).toBe('Review-Klausur.omcarchive.json');expect(downloadedBlob).toBeTruthy();
   const json=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(downloadedBlob!);});
   const archive=archiveSchema.parse(JSON.parse(json));expect(archive.questions[0]!.text).toContain('<strong>nicht</strong>');
-  expect(archive.questions[0]!.answers).toHaveLength(2);
+  expect(archive.questions[0]!.answers).toHaveLength(5);
   expect(archive.questions[0]!.answers[0]!.hint).toContain('Hinweis zu A');
   expect(archive.cases[0]!.text).toContain('Ein gemeinsamer Fall.');
   await waitFor(()=>expect(revoked).toHaveBeenCalledWith('blob:review-download'),{timeout:2000});anchor.mockRestore();
@@ -124,7 +138,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
 
 it('restores the last question separately for each version after reload',async()=>{
   const created=(await server.inject({
-    method:'POST',url:'/api/exams',payload:{name:'Versionierte Klausur',questionCount:7,versions:['A','B']},
+    method:'POST',url:'/api/exams',payload:{name:'Versionierte Klausur',questionCount:7,versions:['A','B'],hasCases:false},
   })).json();
   window.history.replaceState(null,'',created.editPath);
   const user=userEvent.setup();
@@ -145,6 +159,7 @@ it('restores the last question separately for each version after reload',async()
   await waitFor(()=>expect(start.disabled).toBe(false));
   await user.click(start);
   const field=await screen.findByRole('textbox',{name:'Fragentext'});
+  expect(screen.queryByText('Fallbeschreibung',{selector:'summary'})).toBeNull();
   await act(async()=>{
     sockets.at(-1)!.terminate();
     editor('Fragentext').commands.insertContent('Offline ergänzt');

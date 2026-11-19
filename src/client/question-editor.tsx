@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef, type KeyboardEvent } from 'react';
 import { Alert, Button, Group, Modal, Select, Radio, Stack } from '@mantine/core';
 import { Plus, Trash2, Download, FileCheck2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
@@ -11,8 +11,8 @@ import { fragmentName } from '../domain/exam.js';
 import { questionProgress, type QuestionProgress } from './progress.js';
 import type { Archive, Version } from '../omc/archive.js';
 import type { CaseRecord, PlacementRecord, QuestionRecord } from '../storage/workbook.js';
-interface Props {cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;exportRequest:number}
-export function QuestionEditor({examId,generation,token,question,questions,refresh,versions,onProgress,onConnection,exportRequest,cases,placements}:Props) {
+interface Props {hasCases:boolean;cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;exportRequest:number}
+export function QuestionEditor({examId,generation,token,question,questions,refresh,versions,onProgress,onConnection,exportRequest,hasCases,cases,placements}:Props) {
   const [pendingWrites,setPendingWrites]=useState(0);
   const onPendingChange=useCallback((delta:number)=>setPendingWrites(n=>Math.max(0,n+delta)),[]);
   const session=useCollaboration(examId,generation,token,refresh);
@@ -40,12 +40,30 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
     const data=await response.json();if(!response.ok)throw new Error(data.message??'Die Änderung konnte nicht gespeichert werden.');return data;
   },onMutate:()=>onPendingChange(1),onSettled:()=>onPendingChange(-1),onSuccess:refresh,onError:refresh});
   useEffect(()=>{setRemoveId(null);mutation.reset();},[question?.id]);
+  const useTextTabOrder=useRef(true);
+  function navigateTextFields(event:KeyboardEvent<HTMLDivElement>) {
+    if(!(event.target instanceof HTMLElement) || !event.target.matches('[data-primary-field]'))return;
+    if(event.key==='Escape') {
+      useTextTabOrder.current=false;
+      return;
+    }
+    if(event.key!=='Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      event.nativeEvent.isComposing || !useTextTabOrder.current)return;
+    const fields=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-primary-field]'));
+    const index=fields.indexOf(event.target);
+    const next=fields[index+(event.shiftKey?-1:1)];
+    if(!next)return;
+    event.preventDefault();
+    next.focus();
+  }
+
   const structuralDisabled=!session?.online||!session.ready||session.revoked||pendingWrites>0;
   return <><SaveStatus session={session}/>{mutation.error&&<Alert color="red" role="alert">{mutation.error.message}</Alert>}
-    {question&&session?.ready&&<div className="question-fields">
-      <CaseEditor onPendingChange={onPendingChange} key={question.id} session={session} examId={examId} token={token} question={question} questions={questions} cases={cases} placements={placements} disabled={structuralDisabled} refresh={refresh}/>
+    {question&&session?.ready&&<div className="question-fields" onKeyDown={navigateTextFields}
+      onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))useTextTabOrder.current=true;}}>
+      {hasCases&&<CaseEditor onPendingChange={onPendingChange} key={question.id} session={session} examId={examId} token={token} question={question} questions={questions} cases={cases} placements={placements} disabled={structuralDisabled} refresh={refresh}/>}
       <QuestionImages onPendingChange={onPendingChange} key={`${question.id}/images`} examId={examId} questionId={question.id} token={token} images={question.images??[]} disabled={structuralDisabled} refresh={refresh}><TextField session={session} entity="question" id={question.id} field="text" label="Fragentext" placeholder="Wie lautete die Frage?" limit={6000}/></QuestionImages>
-      <section className="answers-section" aria-label="Antworten"><div className="answers-title"><h3>Antwortmöglichkeiten</h3></div><p className="field-description">Eine Antwort als richtig markieren. Wenn ihr unsicher seid, bleibt die Auswahl frei.</p>
+      <section className="answers-section" aria-label="Antworten"><div className="answers-title"><h3>Antwortmöglichkeiten</h3></div><p className="field-description">Eine Antwort als richtig markieren. Wenn ihr unsicher seid, bleibt die Auswahl frei.</p><p className="field-description">Tab springt zum nächsten Textfeld. Esc wechselt zur normalen Tab-Reihenfolge.</p>
       {question.answers.map((answer,index)=><section className={`answer-editor ${question.correctAnswerId===answer.id?'is-correct':''}`} key={answer.id}>
         <div className="answer-heading"><label><input type="radio" aria-label={`Antwort ${String.fromCharCode(65+index)} als richtig markieren`} name={`correct-${question.id}`} disabled={structuralDisabled} checked={question.correctAnswerId===answer.id} onChange={()=>mutation.mutate({kind:'correct',answerId:answer.id})}/><span className="answer-letter">{String.fromCharCode(65+index)}</span><span>{question.correctAnswerId===answer.id?'Richtig':''}</span></label><Button variant="subtle" color="gray" size="compact-md" disabled={structuralDisabled} onClick={()=>setRemoveId(answer.id)} aria-label={`Antwort ${String.fromCharCode(65+index)} entfernen`}><Trash2 size={15}/></Button></div>
         <TextField session={session} entity="answer" id={answer.id} field="text" label={`Antwort ${String.fromCharCode(65+index)} – Text`} placeholder="Antwort ergänzen …" compact/>

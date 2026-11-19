@@ -5,6 +5,7 @@ export const createExamSchema = z.object({
   name: z.string().trim().min(1, 'Bitte einen Klausurnamen eingeben.').max(200),
   questionCount: z.number().int().min(1, 'Mindestens eine Frage erforderlich.').max(1000),
   versions: z.array(versionSchema).min(1, 'Bitte eine Klausurversion auswählen.'),
+  hasCases: z.boolean().default(true),
   examAt: z.string().date().nullable().default(null),
 }).strict().superRefine((value, ctx) => {
   if (new Set(value.versions).size !== value.versions.length ||
@@ -12,6 +13,14 @@ export const createExamSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['versions'], message: 'Ungültige Kombination von Klausurversionen.' });
   }
 });
+export const STANDARD_ANSWER_COUNT = 5;
+
+export function isQuestionComplete(hasStem: boolean, answerHasText: boolean[], correctAnswerIndex: number): boolean {
+  return hasStem && answerHasText.length >= STANDARD_ANSWER_COUNT &&
+    answerHasText.slice(0, STANDARD_ANSWER_COUNT).every(Boolean) &&
+    answerHasText[correctAnswerIndex] === true;
+}
+
 export type CreateExam = z.infer<typeof createExamSchema>;
 
 export function validatePosition(exam: Pick<CreateExam, 'questionCount' | 'versions'>, version: z.infer<typeof versionSchema>, number: number): void {

@@ -15,6 +15,13 @@
       "when": 1794175311332,
       "tag": "0001_graceful_warbird",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795035795928,
+      "tag": "0002_exam_cases",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `exams` ADD `has_cases` integer DEFAULT true NOT NULL;
