@@ -7,6 +7,7 @@ import { fragmentName } from '../domain/exam.js';
 import { fieldText, normalizeStem } from '../domain/question-text.js';
 import type { WorkbookStore, PlacementRecord, Position } from '../storage/workbook.js';
 import { readLocal, saveLocal } from './local.js';
+import { api } from './api.js';
 import { PrivateImage } from './question-images.js';
 import type { Session } from './use-collaboration.js';
 
@@ -81,15 +82,8 @@ export function VersionLinks({examId, token, position, placements, session, disa
     return () => { clearTimeout(timer); doc.off('update', onUpdate); };
   }, [current, placements, position.version, session.doc]);
 
-  async function request<T>(path: string, data: object): Promise<T> {
-    const response = await fetch(`/api/exams/${examId}/links${path}`, {
-      method: 'POST',
-      headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify(data),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message);
-    return result;
+  function request<T>(path: string, data: object): Promise<T> {
+    return api<T>(`/api/exams/${examId}/links${path}`, token, data);
   }
 
   const original = useQuery({

@@ -34,7 +34,7 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       const sourceImages=snapshot.images.filter(i=>i.question_id===qid);
       const positions=snapshot.placements.filter(p=>p.question_id===qid);
       const inScope=version===undefined||positions.some(p=>p.version===version);
-      if(!stem&&!hint&&!comment&&!sourceImages.length&&!answers.some(a=>a.text!==null||a.hint!==null)){
+      if(!stem&&!hint&&!comment&&!sourceImages.length&&!answers.length){
         if(inScope)excludedEmpty++;
         continue;
       }

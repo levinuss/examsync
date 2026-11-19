@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef, type KeyboardEvent } from 're
 import { Alert, Button, Group, Modal, Select, Radio, Stack } from '@mantine/core';
 import { Plus, Trash2, Download, FileCheck2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
+import { api } from './api.js';
 import { useCollaboration } from './use-collaboration.js';
 import { TextField, SaveStatus } from './editor.js';
 import { VersionLinks } from './version-links.js';
@@ -19,10 +20,8 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
   const session=useCollaboration(examId,generation,token,refresh);
   const [exportOpen,setExportOpen]=useState(false),[scope,setScope]=useState(versions.length>1?'unique':versions[0]!),[exportVersion,setExportVersion]=useState(versions[0]!);
   const [exported,setExported]=useState<{archive:Archive;filename:string;warnings:string[];excludedEmpty:number}|null>(null);
-  const exporter=useMutation({mutationFn:async()=>{
-    const response=await fetch(`/api/exams/${examId}/export`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(scope==='unique'?{}:{version:versions.length>1?exportVersion:versions[0]})});
-    const result=await response.json();if(!response.ok)throw new Error(result.message);return result;
-  },onSuccess:setExported});
+  const exporter=useMutation({mutationFn:()=>api<{archive:Archive;filename:string;warnings:string[];excludedEmpty:number}>(
+    `/api/exams/${examId}/export`,token,scope==='unique'?{}:{version:versions.length>1?exportVersion:versions[0]},'Der Export konnte nicht vorbereitet werden.'),onSuccess:setExported});
   useEffect(()=>{if(exportRequest>0){setExportOpen(true);setExported(null);exporter.reset();}},[exportRequest]);
   useEffect(()=>{onConnection(Boolean(session?.online&&session.ready&&!session.revoked));},[session?.online,session?.ready,session?.revoked,onConnection]);
   useEffect(()=>{
@@ -37,8 +36,7 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
   const [removeId,setRemoveId]=useState<string|null>(null);
   const mutation=useMutation({mutationFn:async(operation:{kind:'correct';answerId:string|null}|{kind:'add'}|{kind:'remove';answerId:string})=>{
     if(!question)throw new Error('Frage fehlt.');
-    const response=await fetch(`/api/exams/${examId}/questions/${question.id}/answers`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({revision:question.revision,operation})});
-    const data=await response.json();if(!response.ok)throw new Error(data.message??'Die Änderung konnte nicht gespeichert werden.');return data;
+    return api(`/api/exams/${examId}/questions/${question.id}/answers`,token,{revision:question.revision,operation},'Die Änderung konnte nicht gespeichert werden.');
   },onMutate:()=>onPendingChange(1),onSettled:()=>onPendingChange(-1),onSuccess:refresh,onError:refresh});
   useEffect(()=>{setRemoveId(null);mutation.reset();},[question?.id]);
   const useTextTabOrder=useRef(true);

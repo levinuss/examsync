@@ -127,8 +127,12 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
     // Drain accepted message queues before flushing and tearing down documents.
     await Promise.all([...core.documents.values()].flatMap(d=>d.getConnections().map(c=>c.waitForPendingMessages())));
     for(const doc of core.documents.values()) {
-      await core.debouncer.executeNow(`onStoreDocument-${doc.name}`);
-      await persist(doc);
+      try {
+        await core.debouncer.executeNow(`onStoreDocument-${doc.name}`);
+        await persist(doc);
+      } catch (error) {
+        app.log.error({ err: error, document: doc.name }, 'Failed to persist document during shutdown');
+      }
     }
     core.closeConnections();
     for(const client of ws.clients) client.terminate();

@@ -25,3 +25,17 @@ it('distinguishes untouched placeholders, partial answers and completeness witho
   expect(questionProgress(doc,question)).toBe('started');
   doc.destroy();
 });
+
+it('recognizes angle-bracket notation like < 7.35 > as non-empty content', () => {
+  const doc = new Y.Doc();
+  const question: QuestionRecord = {
+    id: questionId, type: 'mc', revision: 0, correctAnswerId: null,
+    answers: [a, b, c, d, e].map((id, order) => ({ id, order })),
+  };
+  const p = new Y.XmlElement('paragraph'), t = new Y.XmlText();
+  t.insert(0, '< 7.35 >');
+  p.insert(0, [t]);
+  doc.getXmlFragment(fragmentName('answer', a, 'text')).insert(0, [p]);
+  expect(questionProgress(doc, question)).toBe('started');
+  doc.destroy();
+});

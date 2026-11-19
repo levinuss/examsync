@@ -6,20 +6,13 @@ import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tansta
 import '@mantine/core/styles.css';
 import './styles.css';
 import { readLocal, saveLocal, remember, recentExams } from './local.js';
+import { api } from './api.js';
 import type { ExamRecord } from '../storage/contract.js';
 import type { CaseRecord, QuestionRecord, PlacementRecord } from '../storage/workbook.js';
 import type { Version } from '../omc/archive.js';
 import { progressLabels, type QuestionProgress } from './progress.js';
 const QuestionEditor=React.lazy(()=>import('./question-editor.js').then(module=>({default:module.QuestionEditor})));
 
-async function api<T>(path: string, token?: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.message ?? 'Die Anfrage ist fehlgeschlagen.'), { status: response.status });
-  return data as T;
-}
 function Brand(){return <Link className="brand" to="/" aria-label="ExamSync – Startseite"><span className="brand-mark"><BookOpen size={21} strokeWidth={1.7}/></span><span>examsync<span className="brand-period">.</span></span></Link>;}
 function Help({opened,onClose}:{opened:boolean;onClose:()=>void}) {
   const topics=[
@@ -134,7 +127,7 @@ function Workbook({id}:{id:string}) {
     <div className="question-grid">{Array.from({length:exam.questionCount},(_,i)=>i+1).filter(n=>filter==='all'||(filter==='open'?progress(n)!=='complete':progress(n)==='complete')).map(n=><button key={n} className={`${n===selected?'active':''} state-${progress(n)}`} aria-label={`Frage ${n}, ${progressLabels[progress(n)]}`} aria-current={n===selected?'step':undefined} onClick={()=>selectQuestion(n)}><span>{n}</span>{progress(n)==='complete'?<Check size={11}/>:progress(n)==='started'?<span className="question-dot"/>:null}</button>)}</div>
     {filter==='complete'&&complete===0&&<p className="muted nav-empty">Noch keine vollständigen Fragen. Jeder Anfang zählt.</p>}<div className="question-legend"><span><span className="legend-empty"/>Leer</span><span><span className="question-dot"/>Begonnen</span><span><Check size={12}/>Vollständig</span></div><p className="nav-note">„Vollständig“ beschreibt den Arbeitsstand, nicht die fachliche Richtigkeit.</p></>;
   return <><nav className="site-nav workbook-nav"><Brand/><Group gap="xs"><Button variant="subtle" color="gray" leftSection={<HelpCircle size={17}/>} onClick={()=>setHelp(true)}>Hilfe</Button><Button variant="outline" leftSection={<Share2 size={16}/>} onClick={()=>{setSharing(true);setCopied('');}}>Link teilen</Button></Group></nav>
-    <main className="workbook"><header className="exam-header"><div><div className="eyebrow">REKONSTRUKTIONSHEFT</div><h1>{exam.name}</h1><p className="exam-meta">{exam.questionCount} Fragen{exam.examAt?` · ${new Date(exam.examAt).toLocaleDateString('de-DE')}`:''}<span className="meta-divider">/</span>Gemeinsam bearbeiten · automatisch speichern</p></div><Button className="header-export" variant="light" leftSection={<Download size={17}/>} disabled={!connected||!effectiveVersion} onClick={()=>setExportRequest(n=>n+1)}>Prüfen & exportieren</Button></header>
+    <main className="workbook"><header className="exam-header"><div><div className="eyebrow">REKONSTRUKTIONSHEFT</div><h1>{exam.name}</h1><p className="exam-meta">{exam.questionCount} Fragen{exam.examAt?` · ${new Date(exam.examAt).toLocaleDateString('de-DE',{timeZone:'UTC'})}`:''}<span className="meta-divider">/</span>Gemeinsam bearbeiten · automatisch speichern</p></div><Button className="header-export" variant="light" leftSection={<Download size={17}/>} disabled={!connected||!effectiveVersion} onClick={()=>setExportRequest(n=>n+1)}>Prüfen & exportieren</Button></header>
     {query.isRefetchError && <Alert color="yellow" role="alert" title="Fragenübersicht konnte nicht aktualisiert werden">Die zuletzt geladene Übersicht bleibt sichtbar. <Button variant="subtle" loading={query.isFetching} onClick={()=>void query.refetch()}>Übersicht erneut laden</Button></Alert>}
     {!effectiveVersion?<section className="version-welcome"><span className="section-icon"><BookOpen size={24}/></span><h2>Welche Version hast du?</h2><p>Die Nummerierung kann sich zwischen Klausurversionen unterscheiden. Wähle die Version auf deinem Bogen, damit du an der richtigen Frage arbeitest.</p><Select label="Meine Klausurversion" placeholder="Version auswählen" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={version} onChange={chooseVersion}/><p className="muted">Du kannst deine Auswahl später jederzeit ändern.</p></section>:<div className="workspace"><aside className="desktop-navigation">{navigation}</aside><section className="question"><nav className="mobile-navigation" aria-label="Fragennavigation">
         <ActionIcon variant="default" size={44} aria-label="Vorherige Frage" disabled={selected===1} onClick={()=>selectQuestion(selected-1)}><ChevronLeft size={19}/></ActionIcon>

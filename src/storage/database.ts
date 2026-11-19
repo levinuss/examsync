@@ -30,7 +30,7 @@ export function openSqlite(path: string): DatabaseHandle {
       const result = tail.then(async () => {
         db.exec('BEGIN IMMEDIATE');
         try { const value = await work(connection); db.exec('COMMIT'); return value; }
-        catch (error) { db.exec('ROLLBACK'); throw error; }
+        catch (error) { if (db.inTransaction) db.exec('ROLLBACK'); throw error; }
       });
       tail = result.catch(() => {}); return result;
     },

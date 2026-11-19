@@ -40,7 +40,11 @@ export function useCollaboration(examId:string, generation:string, token:string,
     doc.on('update',changed);
     async function start() {
       try { local=new IndexeddbPersistence(`examsync:${name}`,doc);await Promise.all([local.whenSynced,local._db]); }
-      catch {warning='Lokale Entwürfe können auf diesem Gerät nicht gespeichert werden. Bitte die Seite bei Verbindungsproblemen geöffnet lassen, bis alle Änderungen gespeichert sind.';}
+      catch {
+        void local?.destroy().catch(()=>{});
+        local=undefined;
+        warning='Lokale Entwürfe können auf diesem Gerät nicht gespeichert werden. Bitte die Seite bei Verbindungsproblemen geöffnet lassen, bis alle Änderungen gespeichert sind.';
+      }
       if(disposed) {await local?.destroy();doc.destroy();return;}
       const url=new URL('/collaboration',window.location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';
       socket=new HocuspocusProviderWebsocket({url:url.toString(),autoConnect:false});

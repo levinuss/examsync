@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button } from '@mantine/core';
 import { Paperclip, Trash2 } from 'lucide-react';
+import { readResponseError } from './api.js';
 import type { ImageRecord } from '../storage/workbook.js';
 export function PrivateImage({examId,token,image,onRemove,disabled}:{examId:string;token:string;image:Pick<ImageRecord,'id'>;onRemove?:()=>void;disabled?:boolean}) {
   const [url,setUrl]=useState(''),[error,setError]=useState('');
@@ -17,10 +18,10 @@ export function QuestionImages({examId,questionId,token,images,disabled,refresh,
   async function upload(files:File[]){
     if(disabled){setError('Bilder können nur bei bestehender Verbindung hinzugefügt werden.');return;}
     setBusy(true);onPendingChange(1);setError('');
-    try{for(const file of files){if(file.size>8*1024*1024)throw new Error('Ein Bild darf höchstens 8 MB groß sein.');const data=new FormData();data.append('image',file);const response=await fetch(`/api/exams/${examId}/questions/${questionId}/images`,{method:'POST',headers:{Authorization:`Bearer ${token}`},body:data});if(!response.ok)throw new Error((await response.json()).message);}refresh();}
+    try{for(const file of files){if(file.size>8*1024*1024)throw new Error('Ein Bild darf höchstens 8 MB groß sein.');const data=new FormData();data.append('image',file);const response=await fetch(`/api/exams/${examId}/questions/${questionId}/images`,{method:'POST',headers:{Authorization:`Bearer ${token}`},body:data});if(!response.ok)throw await readResponseError(response,'Bild konnte nicht hochgeladen werden.');}refresh();}
     catch(e){setError(e instanceof Error?e.message:'Bild konnte nicht hochgeladen werden.');refresh();}finally{setBusy(false);onPendingChange(-1);if(input.current)input.current.value='';}
   }
-  async function remove(image:ImageRecord){setBusy(true);onPendingChange(1);setError('');try{const response=await fetch(`/api/exams/${examId}/images/${image.id}`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error((await response.json()).message);refresh();}catch(e){setError(e instanceof Error?e.message:'Bild konnte nicht entfernt werden.');}finally{setBusy(false);onPendingChange(-1);}}
+  async function remove(image:ImageRecord){setBusy(true);onPendingChange(1);setError('');try{const response=await fetch(`/api/exams/${examId}/images/${image.id}`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw await readResponseError(response,'Bild konnte nicht entfernt werden.');refresh();}catch(e){setError(e instanceof Error?e.message:'Bild konnte nicht entfernt werden.');}finally{setBusy(false);onPendingChange(-1);}}
   return <div onPasteCapture={event=>{const files=Array.from(event.clipboardData.files).filter(file=>file.type.startsWith('image/'));if(files.length){event.preventDefault();if(busy)return;void upload(files);}}}>{children}
     {images.length>0&&<div className="question-images">{images.map(image=><PrivateImage key={image.id} examId={examId} token={token} image={image} disabled={disabled||busy} onRemove={()=>{void remove(image);}}/>)}</div>}
     <div className="image-upload"><input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Bild auswählen" hidden onChange={event=>{const files=Array.from(event.target.files??[]);if(files.length)void upload(files);}}/><Button variant="subtle" color="gray" loading={busy} disabled={disabled||images.length>=8} leftSection={<Paperclip size={15}/>} onClick={()=>input.current?.click()}>Bild hinzufügen</Button><span className="muted">oder aus der Zwischenablage einfügen · bis 8 MB</span></div>{error&&<Alert color="red" role="alert">{error}</Alert>}

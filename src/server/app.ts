@@ -56,7 +56,8 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     if(error instanceof InvalidImage)return reply.code(400).send({message:error.message});
     if (error instanceof InvalidPosition) return reply.code(400).send({ message: error.message||'Diese Fragenposition gehört nicht zur Klausur.' });
     const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
-    return reply.code(status).send({ message: status === 413 ? 'Ein Bild darf höchstens 8 MB groß sein.' : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    return reply.code(status).send({ message: status === 413 ? (code === 'FST_REQ_FILE_TOO_LARGE' ? 'Ein Bild darf höchstens 8 MB groß sein.' : 'Die Anfrage ist zu groß.') : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
   });
   function access(header: string | undefined): string {
     if (!header || !/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw new MissingExam();
@@ -156,7 +157,7 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     try {return await prepareExport(store,id,hash,version,media);}
     catch(error) {
       if(error instanceof MissingExam)throw error;
-      return reply.code(422).send({message:error instanceof ExportError ? error.message : error instanceof ZodError ? 'Export nicht möglich: Ein Text überschreitet die OMC-Feldgrenze oder eine Referenz ist ungültig.' : 'Export nicht möglich. Bitte Inhalt und ausgewählte Version prüfen.'});
+      return reply.code(422).send({message:error instanceof ExportError || error instanceof InvalidImage ? error.message : error instanceof ZodError ? 'Export nicht möglich: Ein Text überschreitet die OMC-Feldgrenze oder eine Referenz ist ungültig.' : 'Export nicht möglich. Bitte Inhalt und ausgewählte Version prüfen.'});
     }
   });
   if (options.staticRoot && existsSync(resolve(options.staticRoot, 'index.html'))) {
