@@ -49,15 +49,20 @@ function pgConnection(client: PoolClient): Connection {
 }
 export function openPostgres(url: string): DatabaseHandle {
   const pool = new Pool({ connectionString: url, max: 10 });
+  pool.on('error', error => { console.error('PostgreSQL pool error:', error); });
   return { dialect: 'postgres',
     async transaction(work) {
       const client = await pool.connect();
+      let releaseError: Error | undefined;
       try {
         await client.query('BEGIN');
         const result = await work(pgConnection(client));
         await client.query('COMMIT'); return result;
-      } catch (error) { await client.query('ROLLBACK'); throw error; }
-      finally { client.release(); }
+      } catch (error) {
+        try { await client.query('ROLLBACK'); }
+        catch (rollbackError) { releaseError = rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError)); }
+        throw error;
+      } finally { client.release(releaseError); }
     },
     async close() { await pool.end(); },
   };

@@ -100,16 +100,16 @@ CREATE TABLE "exam_versions" (
 	CONSTRAINT "version_known" CHECK ("exam_versions"."version" IN ('A', 'B', 'C', 'D', 'unversioned'))
 );
 --> statement-breakpoint
-ALTER TABLE "answers" ADD CONSTRAINT "answers_question_id_questions_id_fk" FOREIGN KEY ("question_id") REFERENCES "public"."questions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "cases" ADD CONSTRAINT "cases_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "public"."exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "documents" ADD CONSTRAINT "documents_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "public"."exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "images" ADD CONSTRAINT "images_question_id_questions_id_fk" FOREIGN KEY ("question_id") REFERENCES "public"."questions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "placement_answers" ADD CONSTRAINT "placement_answers_placement_id_question_id_placements_id_question_id_fk" FOREIGN KEY ("placement_id","question_id") REFERENCES "public"."placements"("id","question_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "placement_answers" ADD CONSTRAINT "placement_answers_question_id_answer_id_answers_question_id_id_fk" FOREIGN KEY ("question_id","answer_id") REFERENCES "public"."answers"("question_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "placements" ADD CONSTRAINT "placements_exam_id_version_exam_versions_exam_id_version_fk" FOREIGN KEY ("exam_id","version") REFERENCES "public"."exam_versions"("exam_id","version") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "placements" ADD CONSTRAINT "placements_exam_id_question_id_questions_exam_id_id_fk" FOREIGN KEY ("exam_id","question_id") REFERENCES "public"."questions"("exam_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "questions" ADD CONSTRAINT "questions_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "public"."exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "questions" ADD CONSTRAINT "questions_exam_id_case_id_cases_exam_id_id_fk" FOREIGN KEY ("exam_id","case_id") REFERENCES "public"."cases"("exam_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "questions" ADD CONSTRAINT "questions_id_correct_answer_id_answers_question_id_id_fk" FOREIGN KEY ("id","correct_answer_id") REFERENCES "public"."answers"("question_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "snapshots" ADD CONSTRAINT "snapshots_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "public"."exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "exam_versions" ADD CONSTRAINT "exam_versions_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "public"."exams"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "answers" ADD CONSTRAINT "answers_question_id_questions_id_fk" FOREIGN KEY ("question_id") REFERENCES "questions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cases" ADD CONSTRAINT "cases_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "documents" ADD CONSTRAINT "documents_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "images" ADD CONSTRAINT "images_question_id_questions_id_fk" FOREIGN KEY ("question_id") REFERENCES "questions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "placement_answers" ADD CONSTRAINT "placement_answers_placement_id_question_id_placements_id_question_id_fk" FOREIGN KEY ("placement_id","question_id") REFERENCES "placements"("id","question_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "placement_answers" ADD CONSTRAINT "placement_answers_question_id_answer_id_answers_question_id_id_fk" FOREIGN KEY ("question_id","answer_id") REFERENCES "answers"("question_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "placements" ADD CONSTRAINT "placements_exam_id_version_exam_versions_exam_id_version_fk" FOREIGN KEY ("exam_id","version") REFERENCES "exam_versions"("exam_id","version") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "placements" ADD CONSTRAINT "placements_exam_id_question_id_questions_exam_id_id_fk" FOREIGN KEY ("exam_id","question_id") REFERENCES "questions"("exam_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "questions" ADD CONSTRAINT "questions_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "questions" ADD CONSTRAINT "questions_exam_id_case_id_cases_exam_id_id_fk" FOREIGN KEY ("exam_id","case_id") REFERENCES "cases"("exam_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "questions" ADD CONSTRAINT "questions_id_correct_answer_id_answers_question_id_id_fk" FOREIGN KEY ("id","correct_answer_id") REFERENCES "answers"("question_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "snapshots" ADD CONSTRAINT "snapshots_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "exams"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "exam_versions" ADD CONSTRAINT "exam_versions_exam_id_exams_id_fk" FOREIGN KEY ("exam_id") REFERENCES "exams"("id") ON DELETE no action ON UPDATE no action;
