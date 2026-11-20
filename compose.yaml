@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-examsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-examsync}
+    volumes:
+      - examsync_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-examsync} -d ${POSTGRES_DB:-examsync}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_DIALECT: postgres
+      DATABASE_URL: postgresql://${POSTGRES_USER:-examsync}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-examsync}
+      PRIVATE_MEDIA_PATH: /app/data/media
+      APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN must be set in .env}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      # Optional OIDC sign-in for exam creation (set all three in .env and uncomment):
+      # OIDC_ISSUER: ${OIDC_ISSUER}
+      # OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+      # OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+    volumes:
+      - examsync_media:/app/data/media
+    ports:
+      - "127.0.0.1:${EXAMSYNC_PORT:-3002}:3000"
+
+volumes:
+  examsync_pgdata:
+  examsync_media:
