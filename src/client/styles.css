@@ -63,6 +63,10 @@
 
 .drawer-export { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 
+.question-details .optional-field { border-bottom-color: #e3e8ed; }
+.question-details .optional-field:last-child { border-bottom: 0; }
+.editor-export { border-top: 0; padding: 0; margin-top: 20px; }
+
 @media (hover: none), (max-width: 650px) {
   .desktop-only { display: none; }
   .compact-field:focus-within:not([data-formatting="true"]) .mantine-RichTextEditor-toolbar { display: none; }
