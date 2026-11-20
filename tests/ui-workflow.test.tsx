@@ -128,14 +128,26 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   Object.defineProperty(URL,'createObjectURL',{configurable:true,value:vi.fn((blob:Blob)=>{downloadedBlob=blob;return 'blob:review-download';})});
   const revoked=vi.fn();Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:revoked});
   const anchor=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){downloadedName=this.download;});
+  const scheduled: (() => void)[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (typeof fn === 'function' && (delay ?? 0) >= 1000) {
+      scheduled.push(() => fn(...args));
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(fn, delay, ...args);
+  }) as typeof setTimeout);
   await user.click(download);
+  timeoutSpy.mockRestore();
   expect(downloadedName).toBe('Review-Klausur.omcarchive.json');expect(downloadedBlob).toBeTruthy();
   const json=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(downloadedBlob!);});
   const archive=archiveSchema.parse(JSON.parse(json));expect(archive.questions[0]!.text).toContain('<strong>nicht</strong>');
   expect(archive.questions[0]!.answers).toHaveLength(5);
   expect(archive.questions[0]!.answers[0]!.hint).toContain('Hinweis zu A');
   expect(archive.cases[0]!.text).toContain('Ein gemeinsamer Fall.');
-  await waitFor(()=>expect(revoked).toHaveBeenCalledWith('blob:review-download'),{timeout:2000});anchor.mockRestore();
+  expect(revoked).not.toHaveBeenCalled();
+  for (const fn of scheduled) fn();
+  expect(revoked).toHaveBeenCalledWith('blob:review-download');anchor.mockRestore();
 },25000);
 
 it('restores the last question separately for each version after reload',async()=>{
