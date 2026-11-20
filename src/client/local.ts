@@ -18,3 +18,8 @@ export function recentExams(): Recent[] {
 export function remember(exam: Recent): boolean {
   return saveLocal('examsync:recent', [exam, ...recentExams().filter(e => e.editPath.split('#')[0] !== exam.editPath.split('#')[0])].slice(0, 10));
 }
+export function forgetRecent(editPath: string): Recent[] {
+  const next = recentExams().filter(e => e.editPath !== editPath);
+  saveLocal('examsync:recent', next);
+  return next;
+}

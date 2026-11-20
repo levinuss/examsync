@@ -8,7 +8,7 @@ import { SaveState } from './save-state.js';
 
 export interface Session {
   doc:Y.Doc; provider:HocuspocusProvider; ready:boolean; online:boolean; revoked:boolean;
-  status:string; warning:string; people:number; clearLocal:()=>Promise<void>;
+  status:string; warning:string; people:number; positionPeers:Record<string,number>; clearLocal:()=>Promise<void>;
 }
 export function useCollaboration(examId:string, generation:string, token:string, refetch:()=>void) {
   const [session,setSession]=useState<Session|null>(null);
@@ -17,10 +17,11 @@ export function useCollaboration(examId:string, generation:string, token:string,
     let local:IndexeddbPersistence|undefined, timer:ReturnType<typeof setTimeout>|undefined;
     const doc=new Y.Doc(), saves=new SaveState();
     let ready=false, online=false, revoked=false, failed=false, warning='', people=1;
+    let positionPeers:Record<string,number>={}, peersKey='';
     const name=documentName(examId,generation);
     const publish=()=>{
       if(disposed || !provider) return;
-      setSession({doc,provider,ready,online,revoked,warning,people,clearLocal:async()=>{
+      setSession({doc,provider,ready,online,revoked,warning,people,positionPeers,clearLocal:async()=>{
         if(saves.pending) throw new Error('Bitte zuerst alle Änderungen speichern.');
         await local?.clearData(); local=undefined;warning='Lokale Entwürfe gelöscht. Neue Änderungen bleiben bis zum Neuladen nur auf dem Server gespeichert.';publish();
       },status:revoked?'Zugriff nicht mehr gültig':!online?(ready?'Verbindung unterbrochen · lokale Änderungen bleiben erhalten':'Verbinde …'):failed?'Speichern fehlgeschlagen':saves.pending?'Änderungen ausstehend':'Gespeichert'});
@@ -66,7 +67,19 @@ export function useCollaboration(examId:string, generation:string, token:string,
             if(message.type==='metadata-changed') refetch();
           } catch {/* Ignore malformed/unknown server messages. */}
         },
-        onAwarenessUpdate({states}) {const next=Math.max(1,states.length);if(next!==people){people=next;publish();}},
+        onAwarenessUpdate({states}) {
+          const nextPeople=Math.max(1,states.length);
+          const nextPeers:Record<string,number>={};
+          for(const state of states) {
+            if(state.clientId===doc.clientID) continue;
+            const pos=(state as Record<string,unknown>).position;
+            if(typeof pos==='string' && pos) nextPeers[pos]=(nextPeers[pos]??0)+1;
+          }
+          const nextPeersKey=JSON.stringify(Object.entries(nextPeers).sort());
+          if(nextPeople!==people || nextPeersKey!==peersKey){
+            people=nextPeople;positionPeers=nextPeers;peersKey=nextPeersKey;publish();
+          }
+        },
       });
       provider.attach();
       provider.setAwarenessField('anonymous',true);

@@ -118,7 +118,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   expect(editor('Fallbeschreibung').getText()).toContain('Ein gemeinsamer Fall.');
   expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByText('Gespeichert',{exact:true},{timeout:4000});
-  const open=screen.getByRole('button',{name:'Export prüfen'});await waitFor(()=>expect((open as HTMLButtonElement).disabled).toBe(false));await user.click(open);
+  const open=screen.getAllByRole('button',{name:'Prüfen & exportieren'}).at(-1)!;await waitFor(()=>expect((open as HTMLButtonElement).disabled).toBe(false));await user.click(open);
   const exportDialog=await screen.findByRole('dialog',{name:'Für OpenMultipleChoice exportieren'});
   await user.click(within(exportDialog).getByRole('button',{name:'Inhalte prüfen & Datei vorbereiten'}));
   await screen.findByText('1 Frage vorbereitet');

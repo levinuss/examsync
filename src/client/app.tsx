@@ -1,11 +1,11 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router';
 import { MantineProvider, ActionIcon, Button, TextInput, NumberInput, Radio, Checkbox, Group, Stack, Alert, Modal, Select, Badge, Drawer, Progress, SegmentedControl, Accordion, Skeleton, createTheme } from '@mantine/core';
-import { BookOpen, ArrowRight, Share2, HelpCircle, Check, ChevronLeft, ChevronRight, ArrowUpRight, List, Download, Link2, FileCheck2, Users, CircleDashed } from 'lucide-react';
+import { BookOpen, ArrowRight, Share2, HelpCircle, Check, ChevronLeft, ChevronRight, ArrowUpRight, List, Download, Link2, FileCheck2, Users, CircleDashed, X } from 'lucide-react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
 import '@mantine/core/styles.css';
 import './styles.css';
-import { readLocal, saveLocal, remember, recentExams } from './local.js';
+import { readLocal, saveLocal, remember, recentExams, forgetRecent } from './local.js';
 import { api } from './api.js';
 import type { ExamRecord, CaseRecord, QuestionRecord, PlacementRecord } from '../storage/workbook.js';
 import type { Version } from '../omc/archive.js';
@@ -38,7 +38,7 @@ function Home() {
   const [name, setName] = useState(''), [count, setCount] = useState<string | number>(40), [hasVersions, setHasVersions] = useState(''), [date,setDate] = useState('');
   const [hasCases,setHasCases]=useState(false);
   const [validation,setValidation] = useState(''),[help,setHelp]=useState(false);
-  const recent=recentExams();
+  const [recent,setRecent]=useState(()=>recentExams());
   const create = useMutation({ mutationFn: () => api<{exam: ExamRecord; editPath: string}>('/api/exams', undefined,
     { name, questionCount: count, versions: hasVersions === 'yes' ? ['A','B','C','D'] : ['unversioned'], examAt: date || null, hasCases }),
     onError(error) {if('status' in error && error.status===401)void creationAuth.refetch();},
@@ -61,7 +61,7 @@ function Home() {
       <details className="optional-settings"><summary>Optional: Klausurdatum</summary><TextInput mt="sm" type="date" label="Klausurdatum" value={date} onChange={e=>setDate(e.currentTarget.value)}/></details>
       {validation && <Alert color="red" role="alert">{validation}</Alert>}<Failure error={create.error}/><Button type="submit" loading={create.isPending} size="md" fullWidth rightSection={<ArrowRight size={18}/>}>Klausur anlegen</Button><p className="form-footnote"><Link2 size={14}/>Den Bearbeitungslink erhältst du im nächsten Schritt.</p>
     </Stack></form>}</section>
-    {recent.length>0 && <section className="recent"><div className="section-title"><h2>Zuletzt auf diesem Gerät</h2><span className="muted">Nur in diesem Browser gespeichert</span></div>{recent.map(r=><Link className="recent-row" key={r.editPath} to={r.editPath}><BookOpen size={20}/><span>{r.name}</span><ArrowUpRight size={18}/></Link>)}</section>}
+    {recent.length>0 && <section className="recent"><div className="section-title"><h2>Zuletzt auf diesem Gerät</h2><span className="muted">Nur in diesem Browser gespeichert</span></div>{recent.map(r=><div className="recent-item" key={r.editPath}><Link className="recent-row" to={r.editPath}><BookOpen size={20}/><span>{r.name}</span><ArrowUpRight size={18}/></Link><ActionIcon variant="subtle" color="gray" size="md" aria-label={`${r.name} aus Liste entfernen`} onClick={()=>setRecent(forgetRecent(r.editPath))}><X size={15}/></ActionIcon></div>)}</section>}
     </main><footer className="site-footer"><span>ExamSync · Klausurrekonstruktion</span><button onClick={()=>setHelp(true)}>Fragen? So funktioniert’s</button></footer><Help opened={help} onClose={()=>setHelp(false)}/></>;
 }
 type Metadata={exam:ExamRecord;placements:PlacementRecord[];questions:QuestionRecord[];cases:CaseRecord[];generation:string};
@@ -90,21 +90,32 @@ function Workbook({id}:{id:string}) {
   const [lastQuestions,setLastQuestions]=useState(()=>readLocal<Partial<Record<Version,number>>>(positionKey,{}));
   const [filter,setFilter]=useState('all'),[statuses,setStatuses]=useState<Record<string,QuestionProgress>>({});
   const [connected,setConnected]=useState(false),[exportReady,setExportReady]=useState(false),[exportRequest,setExportRequest]=useState(0);
+  const [positionPeers,setPositionPeers]=useState<Record<string,number>>({});
   const query=useQuery({queryKey:['exam',id,token],queryFn:()=>api<Metadata>(`/api/exams/${id}`,token),enabled:Boolean(token)});
   const refresh=useCallback(()=>{void query.refetch();},[query.refetch]);
   const onProgress=useCallback((next:Record<string,QuestionProgress>)=>setStatuses(next),[]);
   const onConnection=useCallback((online:boolean)=>setConnected(online),[]);
   const onExportReady=useCallback((ready:boolean)=>setExportReady(ready),[]);
+  const onPeers=useCallback((peers:Record<string,number>)=>setPositionPeers(peers),[]);
   const effectiveVersion=query.data?.exam.versions.length===1?query.data.exam.versions[0]!:query.data?.exam.versions.includes(version!)?version:null;
   const allocate=useMutation({mutationFn:(position:{version:Version;number:number})=>api(`/api/exams/${id}/positions`,token,position),onSuccess:refresh});
   const editPath=`/exam/${id}#${token}`;
   useEffect(()=>{if(query.data)remember({name:query.data.exam.name,editPath});},[query.data?.exam.name,editPath]);
   useEffect(()=>{if(!query.data)return;document.title=`${query.data.exam.name} · ExamSync`;return()=>{document.title='ExamSync · Gemeinsam rekonstruieren';};},[query.data?.exam.name]);
   async function copy(value:string){try{await navigator.clipboard.writeText(value);setCopied('Link kopiert. Du kannst ihn jetzt weitergeben.');}catch{setCopied('Bitte den Link im Feld auswählen und manuell kopieren.');}}
+  async function nativeShare(title:string,url:string){try{await navigator.share({title,url});}catch{/* User cancelled share sheet */}}
+  const canNativeShare=typeof navigator!=='undefined' && typeof navigator.share==='function';
   const placementsByPosition = useMemo(() => {
     const map = new Map<string, PlacementRecord>();
     for (const p of query.data?.placements ?? []) map.set(`${p.version}/${p.number}`, p);
     return map;
+  }, [query.data?.placements]);
+  const linkedQuestionIds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of query.data?.placements ?? []) counts.set(p.questionId, (counts.get(p.questionId) ?? 0) + 1);
+    const linked = new Set<string>();
+    for (const [qid, count] of counts) if (count > 1) linked.add(qid);
+    return linked;
   }, [query.data?.placements]);
   const questionsById = useMemo(() => {
     const map = new Map<string, QuestionRecord>();
@@ -121,6 +132,13 @@ function Workbook({id}:{id:string}) {
   const position=(n:number)=>effectiveVersion ? placementsByPosition.get(`${effectiveVersion}/${n}`) : undefined;
   const progress=(n:number):QuestionProgress=>{const p=position(n);return p?statuses[p.questionId]??'empty':'empty';};
   const complete=Array.from({length:exam.questionCount},(_,i)=>progress(i+1)).filter(p=>p==='complete').length;
+  const nextOpen=(()=>{
+    for(let offset=1;offset<=exam.questionCount;offset++){
+      const n=((selected-1+offset)%exam.questionCount)+1;
+      if(progress(n)!=='complete')return n;
+    }
+    return null;
+  })();
   const active=position(selected) ? questionsById.get(position(selected)!.questionId) : undefined;
   function selectQuestion(number:number){
     if(!effectiveVersion)return;
@@ -132,10 +150,10 @@ function Workbook({id}:{id:string}) {
   }
   function chooseVersion(v:string|null){scrollAfterNavigation.current=Boolean(v);setDrawer(false);setVersion(v as Version|null);setFilter('all');if(v)saveLocal(`examsync:version:${id}`,v);}
   const navigation=<><div className="nav-heading"><h2>Fragenübersicht</h2><Badge variant="light" color="gray">{exam.questionCount}</Badge></div>{exam.versions.length>1&&<Select label="Meine Klausurversion" description="Wie auf deinem Klausurbogen." mb="lg" data={exam.versions.map(v=>({value:v,label:`Version ${v}`}))} value={effectiveVersion} onChange={chooseVersion}/>}
-    <div className="coverage"><div><strong>{complete} von {exam.questionCount}</strong><span>vollständig</span></div><Progress value={100*complete/exam.questionCount} size={5} mt="sm"/><p>Inhalte ergänzen und eine richtige Antwort auswählen.</p></div>
+    <div className="coverage"><div><strong>{complete} von {exam.questionCount}</strong><span>vollständig</span></div><Progress value={100*complete/exam.questionCount} size={5} mt="sm"/><p>Inhalte ergänzen und eine richtige Antwort auswählen.</p>{nextOpen!==null&&nextOpen!==selected&&<Button variant="subtle" size="compact-xs" mt="xs" rightSection={<ArrowRight size={13}/>} onClick={()=>selectQuestion(nextOpen)}>Nächste offene (Frage {nextOpen})</Button>}</div>
     <SegmentedControl fullWidth size="xs" value={filter} onChange={setFilter} data={[{value:'all',label:'Alle'},{value:'open',label:'Offen'},{value:'complete',label:'Vollständig'}]}/>
-    <div className="question-grid">{Array.from({length:exam.questionCount},(_,i)=>i+1).filter(n=>filter==='all'||(filter==='open'?progress(n)!=='complete':progress(n)==='complete')).map(n=><button key={n} className={`${n===selected?'active':''} state-${progress(n)}`} aria-label={`Frage ${n}, ${progressLabels[progress(n)]}`} aria-current={n===selected?'step':undefined} onClick={()=>selectQuestion(n)}><span>{n}</span>{progress(n)==='complete'?<Check size={11}/>:progress(n)==='started'?<span className="question-dot"/>:null}</button>)}</div>
-    {filter==='complete'&&complete===0&&<p className="muted nav-empty">Noch keine vollständigen Fragen. Jeder Anfang zählt.</p>}<div className="question-legend"><span><span className="legend-empty"/>Leer</span><span><span className="question-dot"/>Begonnen</span><span><Check size={12}/>Vollständig</span></div><p className="nav-note">„Vollständig“ beschreibt den Arbeitsstand, nicht die fachliche Richtigkeit.</p></>;
+    <div className="question-grid">{Array.from({length:exam.questionCount},(_,i)=>i+1).filter(n=>filter==='all'||(filter==='open'?progress(n)!=='complete':progress(n)==='complete')).map(n=>{const pos=position(n);const state=progress(n);const linked=Boolean(pos&&linkedQuestionIds.has(pos.questionId));const peerCount=effectiveVersion?(positionPeers[`${effectiveVersion}/${n}`]??0):0;return <button key={n} className={`${n===selected?'active':''} state-${state} ${peerCount>0?'has-peer':''}`} aria-label={`Frage ${n}, ${progressLabels[state]}${linked?', verknüpft':''}`} aria-current={n===selected?'step':undefined} title={peerCount>0?(peerCount===1?'1 weitere Person an dieser Frage':`${peerCount} weitere Personen an dieser Frage`):undefined} onClick={()=>selectQuestion(n)}><span>{n}</span>{linked&&<Link2 size={10} className="question-link-icon" aria-hidden="true"/>}{peerCount>0&&<span className="peer-dot" aria-hidden="true"/>}{state==='complete'?<Check size={11}/>:state==='started'?<span className="question-dot"/>:null}</button>;})}</div>
+    {filter==='complete'&&complete===0&&<p className="muted nav-empty">Noch keine vollständigen Fragen. Jeder Anfang zählt.</p>}<div className="question-legend"><span><span className="legend-empty"/>Leer</span><span><span className="question-dot"/>Begonnen</span><span><Check size={12}/>Vollständig</span>{Object.keys(positionPeers).length>0&&<span><span className="peer-dot legend-peer"/>Aktiv</span>}</div><p className="nav-note">„Vollständig“ beschreibt den Arbeitsstand, nicht die fachliche Richtigkeit.</p></>;
   return <><nav className="site-nav workbook-nav"><Brand/><Group gap="xs"><Button variant="subtle" color="gray" leftSection={<HelpCircle size={17}/>} onClick={()=>setHelp(true)}>Hilfe</Button><Button variant="outline" leftSection={<Share2 size={16}/>} onClick={()=>{setSharing(true);setCopied('');}}>Link teilen</Button></Group></nav>
     <main className="workbook"><header className="exam-header"><div><div className="eyebrow">REKONSTRUKTIONSHEFT</div><h1>{exam.name}</h1><p className="exam-meta">{exam.questionCount} Fragen{exam.examAt?` · ${new Date(exam.examAt).toLocaleDateString('de-DE',{timeZone:'UTC'})}`:''}<span className="meta-divider">/</span>Gemeinsam bearbeiten · automatisch speichern</p></div><Button className="header-export" variant="light" leftSection={<Download size={17}/>} disabled={!exportReady||!effectiveVersion} onClick={()=>setExportRequest(n=>n+1)}>Prüfen & exportieren</Button></header>
     {query.isRefetchError && <Alert color="yellow" role="alert" title="Fragenübersicht konnte nicht aktualisiert werden">Die zuletzt geladene Übersicht bleibt sichtbar. <Button variant="subtle" loading={query.isFetching} onClick={()=>void query.refetch()}>Übersicht erneut laden</Button></Alert>}
@@ -144,11 +162,11 @@ function Workbook({id}:{id:string}) {
         <Button variant="default" leftSection={<List size={17}/>} onClick={()=>setDrawer(true)}>{effectiveVersion!=='unversioned' && `${effectiveVersion} · `}Frage {selected} / {exam.questionCount}</Button>
         <ActionIcon variant="default" size={44} aria-label="Nächste Frage" disabled={selected===exam.questionCount} onClick={()=>selectQuestion(selected+1)}><ChevronRight size={19}/></ActionIcon>
       </nav><div ref={headingRef} className="question-heading"><div><p className="eyebrow">{effectiveVersion==='unversioned'?'REKONSTRUKTION':`VERSION ${effectiveVersion}`}</p><h2>Frage {selected.toString().padStart(2,'0')}</h2></div><Badge color="gray" variant="outline">{progressLabels[progress(selected)]}</Badge></div>
-      <Failure error={allocate.error}/>{!active&&<div className="empty-question"><span className="empty-icon"><CircleDashed size={30} strokeWidth={1.3}/></span><h3>Noch kein Inhalt.</h3><p>Öffne Frage {selected}, um mit der Eingabe zu beginnen.</p><Button loading={allocate.isPending} disabled={!connected} rightSection={<ArrowRight size={17}/>} onClick={()=>allocate.mutate({version:effectiveVersion,number:selected})}>Frage {selected} bearbeiten</Button><span className="muted"></span></div>}
-      <Suspense fallback={<p role="status">Editor wird geladen …</p>}><QuestionEditor position={{version:effectiveVersion,number:selected}} hasCases={exam.hasCases} cases={cases} placements={placements} versions={exam.versions} examId={id!} generation={generation} token={token} question={active} questions={questions} refresh={refresh} onProgress={onProgress} onConnection={onConnection} onExportReady={onExportReady} exportRequest={exportRequest}/></Suspense>
-      <div className="question-actions"><Button variant="subtle" color="gray" disabled={selected===1} leftSection={<ChevronLeft size={17}/>} onClick={()=>selectQuestion(selected-1)}>Zurück</Button><span>{selected} / {exam.questionCount}</span><Button variant="subtle" color="gray" disabled={selected===exam.questionCount} rightSection={<ChevronRight size={17}/>} onClick={()=>selectQuestion(selected+1)}>Weiter</Button></div></section></div>}
-    </main><Drawer closeButtonProps={{'aria-label':'Schließen'}} opened={drawer} onClose={()=>setDrawer(false)} title="Frage auswählen" size="100%" className="question-drawer">{navigation}</Drawer>
-    <Modal opened={sharing} onClose={()=>setSharing(false)} title={created?'Eure Klausur ist angelegt':'Gemeinsam weiterarbeiten'} size="md"><div className="share-intro"><span className="section-icon"><Link2 size={24}/></span><h3>Bearbeitungslink</h3><p>Schicke ihn an deine Mitstudierenden. Alle mit dem Link können Fragen bearbeiten und exportieren.</p></div><Stack><TextInput label="Gemeinsamer Bearbeitungslink" readOnly value={`${window.location.origin}${editPath}`} onFocus={e=>e.currentTarget.select()}/><Button leftSection={copied.startsWith('Link kopiert')?<Check size={17}/>:<Share2 size={17}/>} onClick={()=>copy(`${window.location.origin}${editPath}`)}>Link kopieren</Button>{copied&&<p className="copy-result" role="status">{copied}</p>}<div className="share-note"><strong>Zugang zur Klausur</strong><p>Der Link ist euer Zugang zur Klausur. Alle mit dem Link dürfen mitarbeiten. Klausuren können nicht gelöscht werden.</p>{localSaveFailed&&<p role="alert">Der Link konnte nicht auf diesem Gerät gespeichert werden. Bitte kopiere ihn jetzt.</p>}</div></Stack></Modal><Help opened={help} onClose={()=>setHelp(false)}/></>;
+      <Failure error={allocate.error}/>{!active&&<div className="empty-question"><span className="empty-icon"><CircleDashed size={30} strokeWidth={1.3}/></span><h3>Noch kein Inhalt.</h3><p>Öffne Frage {selected}, um mit der Eingabe zu beginnen.</p><Button loading={allocate.isPending} disabled={!connected} rightSection={<ArrowRight size={17}/>} onClick={()=>allocate.mutate({version:effectiveVersion,number:selected})}>Frage {selected} bearbeiten</Button></div>}
+      <Suspense fallback={<p role="status">Editor wird geladen …</p>}><QuestionEditor position={{version:effectiveVersion,number:selected}} hasCases={exam.hasCases} cases={cases} placements={placements} versions={exam.versions} examId={id!} generation={generation} token={token} question={active} questions={questions} refresh={refresh} onProgress={onProgress} onConnection={onConnection} onExportReady={onExportReady} onPeers={onPeers} exportRequest={exportRequest}/></Suspense>
+      <div className="question-actions"><Button variant="subtle" color="gray" disabled={selected===1} leftSection={<ChevronLeft size={17}/>} onClick={()=>selectQuestion(selected-1)}>Zurück</Button>{nextOpen!==null&&nextOpen!==selected?<Button variant="subtle" size="compact-sm" onClick={()=>selectQuestion(nextOpen)}>Nächste offene ({nextOpen})</Button>:<span>{selected} / {exam.questionCount}</span>}<Button variant="subtle" color="gray" disabled={selected===exam.questionCount} rightSection={<ChevronRight size={17}/>} onClick={()=>selectQuestion(selected+1)}>Weiter</Button></div></section></div>}
+    </main><Drawer closeButtonProps={{'aria-label':'Schließen'}} opened={drawer} onClose={()=>setDrawer(false)} title="Frage auswählen" size="100%" className="question-drawer">{navigation}<div className="drawer-export"><Button fullWidth variant="light" leftSection={<Download size={17}/>} disabled={!exportReady||!effectiveVersion} onClick={()=>{setDrawer(false);setExportRequest(n=>n+1);}}>Prüfen & exportieren</Button></div></Drawer>
+    <Modal opened={sharing} onClose={()=>setSharing(false)} title={created?'Eure Klausur ist angelegt':'Gemeinsam weiterarbeiten'} size="md"><div className="share-intro"><span className="section-icon"><Link2 size={24}/></span><h3>Bearbeitungslink</h3><p>Schicke ihn an deine Mitstudierenden. Alle mit dem Link können Fragen bearbeiten und exportieren.</p></div><Stack><TextInput label="Gemeinsamer Bearbeitungslink" readOnly value={`${window.location.origin}${editPath}`} onFocus={e=>e.currentTarget.select()}/><Group grow><Button leftSection={copied.startsWith('Link kopiert')?<Check size={17}/>:<Share2 size={17}/>} onClick={()=>copy(`${window.location.origin}${editPath}`)}>Link kopieren</Button>{canNativeShare&&<Button variant="light" leftSection={<Share2 size={17}/>} onClick={()=>void nativeShare(exam.name,`${window.location.origin}${editPath}`)}>Teilen</Button>}</Group>{copied&&<p className="copy-result" role="status">{copied}</p>}<div className="share-note"><strong>Zugang zur Klausur</strong><p>Der Link ist euer Zugang zur Klausur. Alle mit dem Link dürfen mitarbeiten. Klausuren können nicht gelöscht werden.</p>{localSaveFailed&&<p role="alert">Der Link konnte nicht auf diesem Gerät gespeichert werden. Bitte kopiere ihn jetzt.</p>}</div></Stack></Modal><Help opened={help} onClose={()=>setHelp(false)}/></>;
 }
 const theme=createTheme({primaryColor:'ink',colors:{ink:['#eef4f7','#dce8ef','#b3ccdc','#88afc6','#6696b4','#4e86a9','#3e779b','#2e6588','#205371','#163f57']},fontFamily:'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',headings:{fontFamily:'Georgia, "Times New Roman", serif'},defaultRadius:'sm',components:{Button:Button.extend({defaultProps:{fw:600}}),Modal:Modal.extend({defaultProps:{centered:true,overlayProps:{backgroundOpacity:0.25,blur:0},closeButtonProps:{'aria-label':'Schließen'}}}),TextInput:TextInput.extend({defaultProps:{size:'md'}}),NumberInput:NumberInput.extend({defaultProps:{size:'md'}}),Select:Select.extend({defaultProps:{size:'md'}})}});
 export function App(){
