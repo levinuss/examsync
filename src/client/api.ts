@@ -18,9 +18,9 @@ export async function parseJsonResponse<T>(response: Response, fallback = 'Die A
   }
 }
 
-export async function api<T>(path: string, token?: string, body?: unknown, fallback?: string): Promise<T> {
+export async function api<T>(path: string, token?: string, body?: unknown, fallback?: string, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'): Promise<T> {
   const response = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),

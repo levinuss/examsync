@@ -271,6 +271,19 @@ for (const dialect of ['sqlite','postgres'] as const) {
       expect(metadata.exam.hasCases).toBe(false);
       expect(metadata.cases).toEqual([]);
     });
+    it('updates exam metadata while protecting occupied question numbers and existing cases', async () => {
+      const created = await app.inject({ method: 'POST', url: '/api/exams', payload: { name: 'Alt', questionCount: 10, versions: ['A'], hasCases: true } });
+      const { exam, editPath } = created.json(), headers = auth(editPath), url = `/api/exams/${exam.id}`;
+      const opened = await app.inject({ method: 'POST', url: `${url}/positions`, headers, payload: { version: 'A', number: 6 } });
+      expect(opened.statusCode).toBe(201);
+      const shrinkFail = await app.inject({ method: 'PATCH', url, headers, payload: { revision: 1, name: 'Neu', questionCount: 5, hasCases: true, examAt: '2026-07-15' } });
+      expect(shrinkFail.statusCode).toBe(400);
+      const stale = await app.inject({ method: 'PATCH', url, headers, payload: { revision: 0, name: 'Neu', questionCount: 12, hasCases: true, examAt: null } });
+      expect(stale.statusCode).toBe(409);
+      const updated = await app.inject({ method: 'PATCH', url, headers, payload: { revision: 1, name: 'Neu', questionCount: 12, hasCases: false, examAt: '2026-07-15' } });
+      expect(updated.statusCode).toBe(200);
+      expect(updated.json()).toMatchObject({ name: 'Neu', questionCount: 12, hasCases: false, examAt: '2026-07-15', revision: 2 });
+    });
     it('validates inputs, blocks foreign origins, and rate-limits anonymous creation', async () => {
       expect((await app.inject({method:'POST',url:'/api/exams',payload:{name:'',questionCount:0,versions:[]}})).statusCode).toBe(400);
       expect((await app.inject({method:'POST',url:'/api/exams',headers:{origin:'https://foreign.example'},payload:{}})).statusCode).toBe(403);

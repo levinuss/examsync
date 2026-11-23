@@ -1,7 +1,7 @@
 import { readLinkComparison, readLinkDocument, readOriginalQuestion } from './link-comparison.js';
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
-import { STANDARD_ANSWER_COUNT, createExamSchema, validatePosition, type CreateExam } from '../domain/exam.js';
+import { STANDARD_ANSWER_COUNT, createExamSchema, updateExamSchema, validatePosition, type CreateExam, type UpdateExam } from '../domain/exam.js';
 import type { Version } from '../omc/archive.js';
 import type { Connection, DatabaseHandle } from './database.js';
 
@@ -47,6 +47,32 @@ export class WorkbookStore {
       const state = Buffer.from(Y.encodeStateAsUpdate(doc)); doc.destroy();
       await c.query('INSERT INTO documents (exam_id, generation, state, persisted_revision, updated_at) VALUES (?, ?, ?, 0, ?)', [id, randomUUID(), state, now]);
       return readExam(c, id);
+    });
+  }
+  async updateExam(id: string, hash: string, input: UpdateExam) {
+    const parsed = updateExamSchema.parse(input);
+    return this.authorized(id, hash, async (c, exam) => {
+      await lockExam(c, this.db.dialect, id);
+      const current = await readExam(c, id);
+      if (current.revision !== parsed.revision) return { status: 'conflict' as const, current };
+      if (parsed.questionCount < current.questionCount) {
+        const row = (await c.query('SELECT MAX(question_number) AS max_num FROM placements WHERE exam_id = ?', [id]))[0];
+        const maxNum = row?.max_num === null || row?.max_num === undefined ? 0 : Number(row.max_num);
+        if (maxNum > parsed.questionCount) {
+          throw new InvalidPosition(`Die Fragenanzahl kann nicht unter Frage ${maxNum} verringert werden, da dort bereits Inhalte liegen.`);
+        }
+      }
+      if (!parsed.hasCases && current.hasCases) {
+        const existingCases = await c.query('SELECT id FROM cases WHERE exam_id = ? LIMIT 1', [id]);
+        if (existingCases.length) {
+          throw new InvalidPosition('Fallbeschreibungen können nicht deaktiviert werden, solange bereits Fälle angelegt sind.');
+        }
+      }
+      await c.query(
+        'UPDATE exams SET name = ?, exam_at = ?, question_count = ?, has_cases = ?, revision = revision + 1 WHERE id = ?',
+        [parsed.name, parsed.examAt, parsed.questionCount, this.db.dialect === 'sqlite' ? Number(parsed.hasCases) : parsed.hasCases, id],
+      );
+      return { status: 'updated' as const, value: await readExam(c, id) };
     });
   }
   // Authorization and reads/mutations share one transaction. Tokens never reach returned records.

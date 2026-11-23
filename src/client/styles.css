@@ -64,6 +64,7 @@
 .legend-image-missing { color: #b45309; }
 .legend-image-present { color: #2c7a53; }
 .expects-image-toggle { margin-left: auto; }
+.exam-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .question-grid button .peer-dot { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 1.5px #fff; }
 .question-grid button.active .peer-dot { background: #fbbf24; box-shadow: 0 0 0 1.5px var(--accent); }
 .legend-peer { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d97706; }

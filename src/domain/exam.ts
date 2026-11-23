@@ -23,6 +23,15 @@ export function isQuestionComplete(hasStem: boolean, answerHasText: boolean[], c
 
 export type CreateExam = z.infer<typeof createExamSchema>;
 
+export const updateExamSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  name: z.string().trim().min(1, 'Bitte einen Klausurnamen eingeben.').max(200),
+  questionCount: z.number().int().min(1, 'Mindestens eine Frage erforderlich.').max(1000),
+  hasCases: z.boolean(),
+  examAt: z.string().date().nullable(),
+}).strict();
+export type UpdateExam = z.infer<typeof updateExamSchema>;
+
 export function validatePosition(exam: Pick<CreateExam, 'questionCount' | 'versions'>, version: z.infer<typeof versionSchema>, number: number): void {
   if (!exam.versions.includes(version) || !Number.isInteger(number) || number < 1 || number > exam.questionCount) {
     throw new Error('Diese Fragenposition gehört nicht zur Klausur.');

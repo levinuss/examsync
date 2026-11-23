@@ -6,7 +6,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createExamSchema, versionSchema } from '../domain/exam.js';
+import { createExamSchema, updateExamSchema, versionSchema } from '../domain/exam.js';
 import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
 import { prepareExport, ExportError } from './export.js';
 import { registerCreationAuth, type CreationOidcOptions } from './creation-auth.js';
@@ -79,6 +79,16 @@ export async function createApp(store: WorkbookStore, options: {
     return reply.code(201).send({ exam, editPath: `/exam/${exam.id}#${edit}` });
   });
   app.get('/api/exams/:id', async request => store.get(params.parse(request.params).id, access(request.headers.authorization)));
+  app.patch('/api/exams/:id', async (request, reply) => {
+    if (!creationAuth.canCreate(request)) return reply.code(401).send({ message: 'Bitte melde dich an, um die Klausurdaten zu bearbeiten.' });
+    const { id } = params.parse(request.params);
+    const hash = access(request.headers.authorization);
+    const input = updateExamSchema.parse(request.body);
+    const result = await store.updateExam(id, hash, input);
+    if (result.status === 'conflict') return reply.code(409).send({ message: 'Die Klausurdaten wurden inzwischen geändert. Bitte erneut prüfen.', current: result.current });
+    collaboration.notify(id);
+    return result.value;
+  });
   app.post('/api/exams/:id/positions', async (request, reply) => {
     const { id } = params.parse(request.params);
     const hash = access(request.headers.authorization);
