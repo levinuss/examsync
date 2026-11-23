@@ -157,10 +157,10 @@ export async function createApp(store: WorkbookStore, options: {
   });
   app.post('/api/exams/:id/export', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request,reply) => {
     const {id}=params.parse(request.params),hash=access(request.headers.authorization);
-    const {version}=z.object({version:versionSchema.optional()}).strict().parse(request.body);
+    const {version,includeIncomplete}=z.object({version:versionSchema.optional(),includeIncomplete:z.boolean().optional()}).strict().parse(request.body);
     await store.get(id,hash);
     await collaboration.persistExam(id);
-    try {return await prepareExport(store,id,hash,version,media);}
+    try {return await prepareExport(store,id,hash,version,media,{includeIncomplete});}
     catch(error) {
       if(error instanceof MissingExam)throw error;
       return reply.code(422).send({message:error instanceof ExportError || error instanceof InvalidImage ? error.message : error instanceof ZodError ? 'Export nicht möglich: Ein Text überschreitet die OMC-Feldgrenze oder eine Referenz ist ungültig.' : 'Export nicht möglich. Bitte Inhalt und ausgewählte Version prüfen.'});

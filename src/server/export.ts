@@ -3,12 +3,20 @@ import { getSchema } from '@tiptap/core';
 import { generateHTML } from '@tiptap/html/server';
 import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { authoringExtensions } from '../editor/extensions.js';
-import { fragmentName, isQuestionComplete } from '../domain/exam.js';
+import { fragmentName, STANDARD_ANSWER_COUNT } from '../domain/exam.js';
 import { archiveFilename, exportArchive, sanitize, type MaterializedExam, type Version } from '../omc/archive.js';
 import type { WorkbookStore } from '../storage/workbook.js';
 import { encodeOmcImage, type PrivateMedia } from './media.js';
 export class ExportError extends Error {}
-export async function prepareExport(store:WorkbookStore,id:string,hash:string,version?:Version,media?:PrivateMedia) {
+export interface ExportQuestionNotice {
+  label: string;
+  reasons: string[];
+}
+export interface ExportOptions {
+  includeIncomplete?: boolean;
+}
+export async function prepareExport(store:WorkbookStore,id:string,hash:string,version?:Version,media?:PrivateMedia,options:ExportOptions={}) {
+  const includeIncomplete = Boolean(options.includeIncomplete);
   const snapshot=await store.exportSnapshot(id,hash);
   if(version&&!snapshot.exam.versions.includes(version))throw new ExportError('Diese Klausurversion ist nicht vorhanden.');
   const doc=new Y.Doc();
@@ -37,6 +45,8 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
     const placementsByQuestion = groupBy(snapshot.placements, 'question_id');
     const ordersByPlacement = groupBy(snapshot.orders, 'placement_id');
     const warnings:string[]=[];
+    const includedIncomplete:ExportQuestionNotice[]=[];
+    const excludedIncomplete:ExportQuestionNotice[]=[];
     let excludedEmpty=0;
     const populatedVersions = new Set<Version>();
     const questions:MaterializedExam['questions']=[];
@@ -54,6 +64,21 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       }
       positions.forEach(p=>populatedVersions.add(p.version as Version));
       if(!inScope)continue;
+      const label=positions.map(p=>p.version==='unversioned'?`Frage ${p.question_number}`:`${p.version}/${p.question_number}`).join(', ');
+      const correctIndex=allAnswers.findIndex(a=>a.id===q.correct_answer_id);
+      const hasValidCorrect=correctIndex>=0 && Boolean(allAnswers[correctIndex]?.text);
+      const filledAnswers=allAnswers.filter(a=>Boolean(a.text)).length;
+      const missingRequired:string[]=[];
+      if(!stem)missingRequired.push('Fragentext fehlt');
+      const missingOptional:string[]=[];
+      if(!hasValidCorrect)missingOptional.push('keine richtige Antwort ausgewählt');
+      if(filledAnswers<STANDARD_ANSWER_COUNT)missingOptional.push(filledAnswers===0?'keine Antwortmöglichkeiten eingetragen':`nur ${filledAnswers} von ${STANDARD_ANSWER_COUNT} Antworten ausgefüllt`);
+      else if(answers.some(a=>!a.text))missingOptional.push('eine markierte Antwort hat keinen Text');
+      const reasons=[...missingRequired,...missingOptional];
+      if(missingRequired.length>0 && !includeIncomplete){
+        excludedIncomplete.push({label,reasons});
+        continue;
+      }
       const images:MaterializedExam['questions'][number]['images']=[];
       for(const image of sourceImages){
         if(!media)throw new ExportError('Der Bildspeicher ist nicht verfügbar.');
@@ -62,11 +87,16 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
         if(embeddedBytes>64*1024*1024)throw new ExportError('Die Bilder überschreiten zusammen 64 MB. Bitte eine einzelne Version exportieren.');
         images.push({id:String(image.id),base64:`data:${mimeType};base64,${bytes.toString('base64')}`});
       }
-      const label=positions.map(p=>p.version==='unversioned'?`Frage ${p.question_number}`:`${p.version}/${p.question_number}`).join(', ');
-      if(!isQuestionComplete(Boolean(stem),allAnswers.map(a=>Boolean(a.text)),allAnswers.findIndex(a=>a.id===q.correct_answer_id))||answers.some(a=>!a.text))warnings.push(`${label}: Frage oder Antworten sind noch unvollständig.`);
+      if(reasons.length>0){
+        includedIncomplete.push({label,reasons});
+        warnings.push(`${label}: ${reasons.join(', ')}.`);
+      }
       questions.push({id:qid,type:'mc',text:stem,hint,comment,case_id:q.case_id as string|null,correct_answer_id:q.correct_answer_id as string|null,needs_review:Boolean(q.needs_review),is_invalid:Boolean(q.is_invalid),answers,images});
     }
-    if(!questions.length)throw new ExportError('Es sind noch keine Fragen mit Inhalt vorhanden. Leere Fragen werden nicht exportiert.');
+    if(!questions.length && !excludedIncomplete.length)throw new ExportError('Es sind noch keine Fragen mit Inhalt vorhanden. Leere Fragen werden nicht exportiert.');
+    if(!questions.length){
+      return {archive:null,filename:archiveFilename(snapshot.exam.name),warnings,includedIncomplete,excludedIncomplete,excludedEmpty};
+    }
     const keptQuestions = new Map(questions.map(q => [q.id, q]));
     const placements=snapshot.placements.filter(p=>keptQuestions.has(String(p.question_id))).map(p=>{
       const keptAnswers=new Set(keptQuestions.get(String(p.question_id))!.answers.map(a=>a.id));
@@ -89,6 +119,6 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
         version && `<p>Exportierte Klausurversion: ${version}.</p>`].filter(Boolean).join('')
       : originalDescription;
     const model:MaterializedExam={id,name:snapshot.exam.name,exam_at:snapshot.exam.examAt,description,questions,placements,cases:snapshot.cases.filter(c=>caseIds.has(String(c.id))).map(c=>({id:String(c.id),text:text('case',String(c.id),'text')}))};
-    return {archive:exportArchive(model,version),filename:archiveFilename(model.name),warnings,excludedEmpty};
+    return {archive:exportArchive(model,version),filename:archiveFilename(model.name),warnings,includedIncomplete,excludedIncomplete,excludedEmpty};
   } finally {doc.destroy();}
 }

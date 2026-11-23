@@ -27,7 +27,7 @@ it('validates raster content, protects image access, embeds bytes, and excludes 
  const served=await app.inject({url,headers:e.headers});expect(served.statusCode).toBe(200);expect(served.headers['content-type']).toContain('image/png');expect(served.headers['cache-control']).toBe('no-store');expect((await sharp(served.rawPayload).metadata()).width).toBe(4);
  const meta=await metadata(e);expect(meta.questions[0].images[0]).not.toHaveProperty('storageKey');
  await app.inject({method:'POST',url:`/api/exams/${e.id}/positions`,headers:e.headers,payload:{version:'A',number:2}});
- const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A'}});
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A',includeIncomplete:true}});
  expect(exported.statusCode).toBe(200);expect(exported.json().excludedEmpty).toBe(1);expect(exported.json().archive.questions).toHaveLength(1);
  expect(Buffer.from(exported.json().archive.questions[0].images[0].base64.split(',')[1],'base64')).toEqual(served.rawPayload);
  expect((await app.inject({url:`/data/media/${readdirSync(root)[0]}`})).statusCode).toBe(404);
@@ -42,7 +42,7 @@ it('exports a large stored PNG as an upload-sized JPEG while keeping the origina
  const response=await upload(e,png);
  expect(response.statusCode).toBe(201);
  expect(response.json().sizeBytes).toBeGreaterThan(2*1024*1024);
- const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}});
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{includeIncomplete:true}});
  expect(exported.statusCode).toBe(200);
  const [mime,base64]=exported.json().archive.questions[0].images[0].base64.split(',');
  const bytes=Buffer.from(base64,'base64');
@@ -75,7 +75,7 @@ it('shares a case across questions, rejects stale and cross-exam associations, a
  const meta=await metadata(e),doc=new Y.Doc();Y.applyUpdate(doc,await store.loadDocument(e.id,meta.generation));
  for(const [entity,id,value] of [['case',caseId,'Gemeinsame Fallbeschreibung'],['question',e.questionId,'Erste Frage'],['question',second,'Zweite Frage']] as const){const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();t.insert(0,value);p.insert(0,[t]);doc.getXmlFragment(fragmentName(entity,id,'text')).insert(0,[p]);}
  await store.saveDocument(e.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
- const exported=(await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A'}})).json();
+ const exported=(await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A',includeIncomplete:true}})).json();
  expect(exported.archive.cases).toHaveLength(1);expect(exported.archive.cases[0].text).toContain('Gemeinsame Fallbeschreibung');expect(exported.archive.questions.every((q:{case_id:number})=>q.case_id===exported.archive.cases[0].id)).toBe(true);
  expect((await change(second,1,{kind:'detach'})).statusCode).toBe(200);
  const after=await metadata(e);expect(after.cases).toHaveLength(1);expect(after.questions.find((q:{id:string})=>q.id===second).caseId).toBeNull();

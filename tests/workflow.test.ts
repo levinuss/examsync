@@ -181,10 +181,22 @@ for (const dialect of ['sqlite','postgres'] as const) {
         const id=meta.placements.find((p:{number:number})=>p.number===number).questionId;
         const paragraph=new Y.XmlElement('paragraph'),text=new Y.XmlText();text.insert(0,`Frage ${number}`);paragraph.insert(0,[text]);doc.getXmlFragment(fragmentName('question',id,'text')).insert(0,[paragraph]);
       }
+      const q1Id=meta.placements.find((p:{number:number})=>p.number===1).questionId;
+      const q1AnswerId=meta.questions.find((q:{id:string})=>q.id===q1Id).answers[0].id;
+      const ap=new Y.XmlElement('paragraph'),at=new Y.XmlText();at.insert(0,'Nur eine Antwort');ap.insert(0,[at]);
+      doc.getXmlFragment(fragmentName('answer',q1AnswerId,'text')).insert(0,[ap]);
       await new WorkbookStore(db).saveDocument(e.exam.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
       const result=(await app.inject({method:'POST',url:`/api/exams/${e.exam.id}/export`,headers,payload:{}})).json();
-      expect(result.excludedEmpty).toBe(1);expect(result.archive.questions.map((q:{text:string})=>q.text)).toEqual(['<p>Frage 2</p>','<p>Frage 3</p>']);
+      expect(result.excludedEmpty).toBe(0);
+      expect(result.archive.questions.map((q:{text:string})=>q.text)).toEqual(['<p>Frage 2</p>','<p>Frage 3</p>']);
+      expect(result.includedIncomplete).toHaveLength(2);
+      expect(result.includedIncomplete[0].reasons).toContain('keine richtige Antwort ausgewählt');
+      expect(result.excludedIncomplete).toHaveLength(1);
+      expect(result.excludedIncomplete[0].reasons).toContain('Fragentext fehlt');
       expect(result.warnings).toHaveLength(2);
+      const withNoStem=(await app.inject({method:'POST',url:`/api/exams/${e.exam.id}/export`,headers,payload:{includeIncomplete:true}})).json();
+      expect(withNoStem.archive.questions).toHaveLength(3);
+      expect(withNoStem.excludedIncomplete).toHaveLength(0);
     });
     it('links shuffled answer positions, rejects stale comparisons, and restores replaced content',async()=>{
       const e=await create(['A','B','C','D']);
@@ -239,9 +251,9 @@ for (const dialect of ['sqlite','postgres'] as const) {
       write('question',unrelated,'Unabhängige Änderung');
       await store.saveDocument(e.exam.id,initial.generation,Y.encodeStateAsUpdate(doc));
       expect((await link(comparison.fingerprint)).statusCode).toBe(200);
-      expect((await post('/export',{})).json().archive.questions).toHaveLength(2);
+      expect((await post('/export',{includeIncomplete:true})).json().archive.questions).toHaveLength(2);
       expect((await undo()).statusCode).toBe(200);
-      const restored=(await post('/export',{version:'B'})).json().archive.questions[0];
+      const restored=(await post('/export',{version:'B',includeIncomplete:true})).json().archive.questions[0];
       expect(restored.text).toContain('Eigenständiger Entwurf');
       expect(restored.text).toContain('Nach dem Vergleich geändert');
       doc.destroy();
