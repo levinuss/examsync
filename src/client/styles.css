@@ -70,9 +70,18 @@
 .signal-word-hint > span { flex: 1; min-width: 140px; }
 .signal-word-dismiss { border: 0; background: none; color: var(--muted); cursor: pointer; display: inline-grid; place-items: center; padding: 4px; border-radius: 4px; }
 .signal-word-dismiss:hover { background: #dce8ef; color: var(--ink); }
-.question-grid button .peer-dot { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 1.5px #fff; }
-.question-grid button.active .peer-dot { background: #fbbf24; box-shadow: 0 0 0 1.5px var(--accent); }
-.legend-peer { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d97706; }
+.question-grid button .peer-dots { position: absolute; right: 3px; top: 3px; display: inline-flex; align-items: center; gap: 2px; }
+.question-grid button .peer-dot { width: 7px; height: 7px; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 1.5px #fff; }
+.question-grid button.active .peer-dot { box-shadow: 0 0 0 1.5px var(--accent); }
+.question-grid button .peer-more { font-size: 9px; line-height: 1; font-weight: 700; color: currentColor; }
+.legend-peer { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: linear-gradient(135deg, #dc2626 0%, #2563eb 50%, #16a34a 100%); }
+.peer-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; line-height: 1.5; }
+.peer-swatch { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.peer-self { margin-left: 4px; font-weight: 500; }
+.presence { flex-wrap: wrap; }
+.presence-here { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.field-peers { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+.text-field.has-field-peers .mantine-RichTextEditor-root { border-color: var(--peer-color, var(--accent)); box-shadow: 0 0 0 1px var(--peer-color, var(--accent)); }
 
 /* Consistent status symbols across overview grid and legend */
 .question-grid button.state-started { background: #e3eef6; border-color: #9ec0d8; color: #244e6b; }

@@ -3,13 +3,34 @@ import * as Y from 'yjs';
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { documentName, documentSizeCloseReason } from '../domain/exam.js';
+import { fallbackPeerIdentity, type PeerIdentity } from '../domain/peer-colors.js';
 import { requestId as createRequestId } from './request-id.js';
 import { SaveState } from './save-state.js';
 
+export interface PeerInfo extends PeerIdentity {
+  clientId: number;
+}
+
 export interface Session {
   doc:Y.Doc; provider:HocuspocusProvider; ready:boolean; online:boolean; revoked:boolean;
-  status:string; warning:string; people:number; positionPeers:Record<string,number>; clearLocal:()=>Promise<void>;
+  status:string; warning:string; people:number;
+  selfPeer:PeerIdentity|null;
+  positionPeers:Record<string,PeerInfo[]>;
+  fieldPeers:Record<string,PeerInfo[]>;
+  setActiveField:(fieldName:string|null)=>void;
+  clearLocal:()=>Promise<void>;
 }
+
+function parsePeer(raw: unknown, clientId: number): PeerInfo {
+  if (raw && typeof raw === 'object') {
+    const candidate = raw as { name?: unknown; color?: unknown };
+    if (typeof candidate.name === 'string' && candidate.name && typeof candidate.color === 'string' && candidate.color) {
+      return { clientId, name: candidate.name, color: candidate.color };
+    }
+  }
+  return { clientId, ...fallbackPeerIdentity(clientId) };
+}
+
 export function useCollaboration(examId:string, generation:string, token:string, refetch:()=>void) {
   const [session,setSession]=useState<Session|null>(null);
   useEffect(()=>{
@@ -17,11 +38,15 @@ export function useCollaboration(examId:string, generation:string, token:string,
     let local:IndexeddbPersistence|undefined, timer:ReturnType<typeof setTimeout>|undefined;
     const doc=new Y.Doc(), saves=new SaveState();
     let ready=false, online=false, revoked=false, failed=false, warning='', people=1;
-    let positionPeers:Record<string,number>={}, peersKey='';
+    let selfPeer:PeerIdentity|null=null;
+    let positionPeers:Record<string,PeerInfo[]>={}, fieldPeers:Record<string,PeerInfo[]>={}, peersKey='';
     const name=documentName(examId,generation);
+    const setActiveField=(fieldName:string|null)=>{
+      if(provider && online) provider.setAwarenessField('activeField', fieldName);
+    };
     const publish=()=>{
       if(disposed || !provider) return;
-      setSession({doc,provider,ready,online,revoked,warning,people,positionPeers,clearLocal:async()=>{
+      setSession({doc,provider,ready,online,revoked,warning,people,selfPeer,positionPeers,fieldPeers,setActiveField,clearLocal:async()=>{
         if(saves.pending) throw new Error('Bitte zuerst alle Änderungen speichern.');
         await local?.clearData(); local=undefined;warning='Lokale Entwürfe gelöscht. Neue Änderungen bleiben bis zum Neuladen nur auf dem Server gespeichert.';publish();
       },status:revoked?'Zugriff nicht mehr gültig':!online?(ready?'Verbindung unterbrochen · lokale Änderungen bleiben erhalten':'Verbinde …'):failed?'Speichern fehlgeschlagen':saves.pending?'Änderungen ausstehend':'Gespeichert'});
@@ -65,19 +90,35 @@ export function useCollaboration(examId:string, generation:string, token:string,
             if(message.type==='persisted' && typeof message.requestId==='string') {saves.acknowledge(message.requestId);failed=false;publish();}
             if(message.type==='save-failed') {failed=true;publish();}
             if(message.type==='metadata-changed') refetch();
+            if(message.type==='peer-identity' && typeof message.name==='string' && typeof message.color==='string') {
+              selfPeer={name:message.name,color:message.color};
+              provider?.setAwarenessField('peer',selfPeer);
+              publish();
+            }
           } catch {/* Ignore malformed/unknown server messages. */}
         },
         onAwarenessUpdate({states}) {
           const nextPeople=Math.max(1,states.length);
-          const nextPeers:Record<string,number>={};
+          const nextPosPeers:Record<string,PeerInfo[]>={};
+          const nextFieldPeers:Record<string,PeerInfo[]>={};
           for(const state of states) {
             if(state.clientId===doc.clientID) continue;
-            const pos=(state as Record<string,unknown>).position;
-            if(typeof pos==='string' && pos) nextPeers[pos]=(nextPeers[pos]??0)+1;
+            const record=state as Record<string,unknown>;
+            const peer=parsePeer(record.peer, state.clientId);
+            const pos=record.position;
+            if(typeof pos==='string' && pos) {
+              (nextPosPeers[pos] ??= []).push(peer);
+            }
+            const field=record.activeField;
+            if(typeof field==='string' && field) {
+              (nextFieldPeers[field] ??= []).push(peer);
+            }
           }
-          const nextPeersKey=JSON.stringify(Object.entries(nextPeers).sort());
+          for(const list of Object.values(nextPosPeers)) list.sort((a,b)=>a.name.localeCompare(b.name,'de'));
+          for(const list of Object.values(nextFieldPeers)) list.sort((a,b)=>a.name.localeCompare(b.name,'de'));
+          const nextPeersKey=JSON.stringify([Object.entries(nextPosPeers).sort(), Object.entries(nextFieldPeers).sort()]);
           if(nextPeople!==people || nextPeersKey!==peersKey){
-            people=nextPeople;positionPeers=nextPeers;peersKey=nextPeersKey;publish();
+            people=nextPeople;positionPeers=nextPosPeers;fieldPeers=nextFieldPeers;peersKey=nextPeersKey;publish();
           }
         },
       });

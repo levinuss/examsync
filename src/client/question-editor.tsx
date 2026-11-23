@@ -3,7 +3,7 @@ import { Alert, Button, Group, Modal, Select, Radio, Stack } from '@mantine/core
 import { Plus, Trash2, Download, FileCheck2, X } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from './api.js';
-import { useCollaboration } from './use-collaboration.js';
+import { useCollaboration, type PeerInfo } from './use-collaboration.js';
 import { TextField, SaveStatus } from './editor.js';
 import { VersionLinks } from './version-links.js';
 import { CaseEditor } from './case-editor.js';
@@ -13,7 +13,7 @@ import { fragmentName } from '../domain/exam.js';
 import { questionProgress, type QuestionProgress } from './progress.js';
 import type { Archive, Version } from '../omc/archive.js';
 import type { CaseRecord, PlacementRecord, Position, QuestionRecord } from '../storage/workbook.js';
-interface Props {position:Position;hasCases:boolean;cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;onExportReady?:(ready:boolean)=>void;onPeers?:(peers:Record<string,number>)=>void;exportRequest:number}
+interface Props {position:Position;hasCases:boolean;cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;onExportReady?:(ready:boolean)=>void;onPeers?:(peers:Record<string,PeerInfo[]>)=>void;exportRequest:number}
 export function QuestionEditor({examId,generation,token,question,questions,refresh,versions,onProgress,onConnection,onExportReady,onPeers,exportRequest,position,hasCases,cases,placements}:Props) {
   const [pendingWrites,setPendingWrites]=useState(0);
   const onPendingChange=useCallback((delta:number)=>setPendingWrites(n=>Math.max(0,n+delta)),[]);

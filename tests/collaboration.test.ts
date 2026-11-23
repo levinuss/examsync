@@ -106,6 +106,25 @@ describe('authenticated live collaboration',()=>{
     const reload=new Y.Doc();Y.applyUpdate(reload,await store.loadDocument(e.id,e.generation));
     expect(reload.getText('test').toString()).toBe('eins zwei');reload.destroy();
   });
+  it('assigns distinct peer color identities to concurrent connections and reuses released slots',async()=>{
+    const e=await exam(),name=documentName(e.id,e.generation);
+    const waitIdentity=(c:ReturnType<typeof client>)=>until<{name:string;color:string}>(done=>
+      c.provider.on('stateless',({payload}:{payload:string})=>{const msg=JSON.parse(payload);if(msg.type==='peer-identity')done({name:msg.name,color:msg.color});}),
+    );
+    const a=client(name,e.token),b=client(name,e.token);
+    const [idA,idB]=await Promise.all([
+      (async()=>{const p=waitIdentity(a);await connect(a);return p;})(),
+      (async()=>{const p=waitIdentity(b);await connect(b);return p;})(),
+    ]);
+    expect(idA.name).not.toBe(idB.name);
+    expect(idA.color).not.toBe(idB.color);
+    a.socket.disconnect();
+    await new Promise(r=>setTimeout(r,100));
+    const c=client(name,e.token);
+    const idCPromise=waitIdentity(c);
+    await connect(c);
+    expect((await idCPromise).name).toBe(idA.name);
+  });
 });
 it('keeps newer changes pending after an older save acknowledgement',()=>{
   const state=new SaveState();state.change();state.request('old');state.change();

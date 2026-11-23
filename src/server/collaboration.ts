@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { documentSizeCloseReason, fragmentName } from '../domain/exam.js';
+import { PeerColorPool } from '../domain/peer-colors.js';
 import type { CaseRecord, QuestionRecord, WorkbookStore } from '../storage/workbook.js';
 
 const identity = z.string().uuid();
@@ -66,6 +67,7 @@ export function initializeFields(document:Y.Doc,questions:QuestionRecord[],cases
 export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, origin?: string) {
   let closing = false;
   const tails = new Map<string, Promise<unknown>>();
+  const peerColors = new PeerColorPool();
   // All persistence paths serialize per document and capture state inside that
   // queue, so an older asynchronous store cannot overwrite a newer snapshot.
   function persist(document: Document): Promise<number> {
@@ -109,6 +111,13 @@ export function attachCollaboration(app: FastifyInstance, store: WorkbookStore, 
       Y.applyUpdate(document,loaded);
       docSizes.set(document, loaded.byteLength);
       const metadata=await store.get(examId,context.hash);initializeFields(document,metadata.questions,metadata.cases);
+    },
+    async connected({documentName,socketId,connection}) {
+      const peer = peerColors.acquire(documentName, socketId);
+      connection.sendStateless(JSON.stringify({ type: 'peer-identity', ...peer }));
+    },
+    async onDisconnect({documentName,socketId}) {
+      peerColors.release(documentName, socketId);
     },
     async onStoreDocument({document}) {
       if(closing) return;
