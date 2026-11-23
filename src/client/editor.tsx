@@ -3,10 +3,11 @@ import { useEditor } from '@tiptap/react';
 import { collaborativeExtensions } from '../editor/extensions.js';
 import { RichTextEditor } from '@mantine/tiptap';
 import { Alert, Button, Popover } from '@mantine/core';
-import { Check, Cloud, CloudOff, Users, ChevronDown, Type } from 'lucide-react';
+import { Check, Cloud, CloudOff, Users, ChevronDown, Type, Sparkles, X } from 'lucide-react';
 
 import type { Session } from './use-collaboration.js';
 import { fragmentName } from '../domain/exam.js';
+import { findUnboldedSignalWords, type SignalWordMatch } from '../editor/signal-words.js';
 import '@mantine/tiptap/styles.css';
 
 const labels={boldControlLabel:'Fett',italicControlLabel:'Kursiv',bulletListControlLabel:'Aufzählung',orderedListControlLabel:'Nummerierte Liste',subscriptControlLabel:'Tiefgestellt',superscriptControlLabel:'Hochgestellt',linkControlLabel:'Link einfügen',unlinkControlLabel:'Link entfernen',undoControlLabel:'Rückgängig',redoControlLabel:'Wiederholen',linkEditorInputLabel:'Link-Adresse',linkEditorInputPlaceholder:'https://',linkEditorExternalLink:'In neuem Tab öffnen',linkEditorInternalLink:'Im selben Tab öffnen',linkEditorSave:'Übernehmen'};
@@ -14,6 +15,9 @@ export function TextField({session,entity,id,field,label,limit=2000,description,
   const labelId=useId();
   const [formatting,setFormatting]=useState(false);
   const [length,setLength]=useState(0);
+  const checkSignalWords=entity==='question'&&field==='text';
+  const [signalMatches,setSignalMatches]=useState<SignalWordMatch[]>([]);
+  const [dismissedKey,setDismissedKey]=useState('');
   const editor=useEditor({extensions:collaborativeExtensions(session.doc,fragmentName(entity,id,field)),
     editable:!session.revoked,editorProps:{attributes:{'aria-labelledby':labelId,role:'textbox','aria-multiline':'true',
       ...((entity==='question'||entity==='answer')&&field==='text'?{'data-primary-field':'true'}:{})},
@@ -23,12 +27,25 @@ export function TextField({session,entity,id,field,label,limit=2000,description,
         parsed.querySelectorAll('*').forEach(el=>{for(const attr of [...el.attributes])if(!['href','title'].includes(attr.name))el.removeAttribute(attr.name);});
         return parsed.body.innerHTML;
       },
-    },onCreate({editor}) {setLength([...editor.getHTML()].length);},onUpdate({editor}) {setLength([...editor.getHTML()].length);},
+    },
+    onCreate({editor}) {setLength([...editor.getHTML()].length);if(checkSignalWords)setSignalMatches(findUnboldedSignalWords(editor.state.doc));},
+    onUpdate({editor}) {setLength([...editor.getHTML()].length);if(checkSignalWords)setSignalMatches(findUnboldedSignalWords(editor.state.doc));},
   },[session.doc,id,field]);
   useEffect(()=>{editor?.setEditable(!session.revoked);},[editor,session.revoked]);
+  const signalKey=signalMatches.map(m=>`${m.from}:${m.to}:${m.text.toLowerCase()}`).join('|');
+  const uniqueSignalWords=Array.from(new Set(signalMatches.map(m=>m.text.toLowerCase())));
+  function highlightSignalWords(){
+    if(!editor||!signalMatches.length)return;
+    const bold=editor.schema.marks.bold;
+    if(!bold)return;
+    const tr=editor.state.tr;
+    for(const match of signalMatches) tr.addMark(match.from,match.to,bold.create());
+    editor.view.dispatch(tr);
+    editor.commands.focus();
+  }
   return <div className={`text-field ${compact?'compact-field':''}`} data-formatting={formatting}><div className="field-title-row"><div id={labelId} className="field-label">{label}</div>{compact&&<button className="format-toggle" type="button" aria-label={`Formatierung für ${label}`} aria-expanded={formatting} onClick={()=>setFormatting(v=>!v)}><Type size={14}/><span>Formatieren</span></button>}</div>{description&&<p className="field-description">{description}</p>}<RichTextEditor editor={editor} labels={labels}>
     <RichTextEditor.Toolbar><RichTextEditor.ControlsGroup><RichTextEditor.Bold/><RichTextEditor.Italic/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.BulletList/><RichTextEditor.OrderedList/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Subscript/><RichTextEditor.Superscript/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Link/><RichTextEditor.Unlink/></RichTextEditor.ControlsGroup><RichTextEditor.ControlsGroup><RichTextEditor.Undo/><RichTextEditor.Redo/></RichTextEditor.ControlsGroup></RichTextEditor.Toolbar><RichTextEditor.Content data-placeholder={placeholder??'Text ergänzen …'}/>
-  </RichTextEditor>{length>limit && <Alert color="yellow" mt="xs">Der formatierte Text hat {length} Zeichen. Für den OMC-Export sind höchstens {limit} erlaubt. Dein Text bleibt gespeichert.</Alert>}</div>;
+  </RichTextEditor>{checkSignalWords&&!session.revoked&&signalMatches.length>0&&dismissedKey!==signalKey&&<div className="signal-word-hint" role="status"><Sparkles size={14} aria-hidden="true"/><span>{uniqueSignalWords.length===1?`Signalwort „${uniqueSignalWords[0]}“ gefunden`:`Signalwörter ${uniqueSignalWords.map(w=>`„${w}“`).join(', ')} gefunden`}</span><Button variant="light" size="compact-xs" onClick={highlightSignalWords}>Fett hervorheben</Button><button type="button" className="signal-word-dismiss" aria-label="Hinweis ausblenden" onClick={()=>setDismissedKey(signalKey)}><X size={13}/></button></div>}{length>limit && <Alert color="yellow" mt="xs">Der formatierte Text hat {length} Zeichen. Für den OMC-Export sind höchstens {limit} erlaubt. Dein Text bleibt gespeichert.</Alert>}</div>;
 }
 export function SaveStatus({session,positionKey}:{session:Session|null;positionKey?:string}) {
   const [clearError,setClearError]=useState('');
