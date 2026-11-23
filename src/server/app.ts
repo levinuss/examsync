@@ -146,6 +146,13 @@ export async function createApp(store: WorkbookStore, options: {
     const {id,imageId}=z.object({id:z.string().uuid(),imageId:z.string().uuid()}).parse(request.params);
     await store.removeImage(id,access(request.headers.authorization),imageId);collaboration.notify(id);return reply.code(204).send();
   });
+  app.post('/api/exams/:id/questions/:questionId/expects-image',async(request)=>{
+    const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params),hash=access(request.headers.authorization);
+    const {expectsImage}=z.object({expectsImage:z.boolean()}).strict().parse(request.body);
+    const result=await store.setExpectsImage(id,hash,questionId,expectsImage);
+    collaboration.notify(id);
+    return result;
+  });
   app.post('/api/exams/:id/questions/:questionId/case',async(request,reply)=>{
     const {id,questionId}=z.object({id:z.string().uuid(),questionId:z.string().uuid()}).parse(request.params),hash=access(request.headers.authorization);
     const {revision,operation}=z.object({revision:z.number().int().nonnegative(),operation:z.discriminatedUnion('kind',[
@@ -160,7 +167,7 @@ export async function createApp(store: WorkbookStore, options: {
     const {version,includeIncomplete}=z.object({version:versionSchema.optional(),includeIncomplete:z.boolean().optional()}).strict().parse(request.body);
     await store.get(id,hash);
     await collaboration.persistExam(id);
-    try {return await prepareExport(store,id,hash,version,media,{includeIncomplete});}
+    try {return await prepareExport(store,id,hash,version,media,{includeIncomplete,isCreator:creationAuth.canCreate(request)});}
     catch(error) {
       if(error instanceof MissingExam)throw error;
       return reply.code(422).send({message:error instanceof ExportError || error instanceof InvalidImage ? error.message : error instanceof ZodError ? 'Export nicht möglich: Ein Text überschreitet die OMC-Feldgrenze oder eine Referenz ist ungültig.' : 'Export nicht möglich. Bitte Inhalt und ausgewählte Version prüfen.'});

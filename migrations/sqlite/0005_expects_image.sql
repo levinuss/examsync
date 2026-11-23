@@ -1,0 +1,1 @@
+ALTER TABLE `questions` ADD `expects_image` integer DEFAULT false NOT NULL;

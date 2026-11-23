@@ -25,6 +25,7 @@ export const questions = sqliteTable('questions', {
   id: text('id').primaryKey(), examId: text('exam_id').notNull().references(() => exams.id),
   type: text('type').notNull().default('mc'), correctAnswerId: text('correct_answer_id'), caseId: text('case_id'),
   needsReview: integer('needs_review', { mode: 'boolean' }).notNull().default(false), isInvalid: integer('is_invalid', { mode: 'boolean' }).notNull().default(false),
+  expectsImage: integer('expects_image', { mode: 'boolean' }).notNull().default(false),
   revision: integer('revision').notNull().default(0), deletedAt: text('deleted_at'),
 }, (t): Constraint[] => [unique('question_exam_id').on(t.examId, t.id),
   check('question_type', sql`${t.type} IN ('mc', 'card')`),

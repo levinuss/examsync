@@ -23,7 +23,7 @@ export interface ImageRecord {id:string;mimeType:string;sizeBytes:number}
 export interface QuestionRecord {
   id: string; type: 'mc'; correctAnswerId: string | null; revision: number;
   answers: { id: string; order: number }[];
-  caseId?:string|null; images?:ImageRecord[];
+  caseId?:string|null; images?:ImageRecord[]; expectsImage?:boolean;
 }
 export interface PlacementRecord extends Position { questionId: string; answerOrder?: string[]; canUndoLink?: boolean; hasOriginalQuestion?: boolean }
 async function readExam(c: Connection, examId: string): Promise<ExamRecord> {
@@ -220,8 +220,8 @@ export class WorkbookStore {
   }
   private async questions(c: Connection, examId: string, onlyQuestionId?: string): Promise<QuestionRecord[]> {
     const rows = onlyQuestionId
-      ? await c.query('SELECT id, type, correct_answer_id, case_id, revision FROM questions WHERE exam_id = ? AND id = ? AND deleted_at IS NULL', [examId, onlyQuestionId])
-      : await c.query('SELECT id, type, correct_answer_id, case_id, revision FROM questions WHERE exam_id = ? AND deleted_at IS NULL ORDER BY id', [examId]);
+      ? await c.query('SELECT id, type, correct_answer_id, case_id, expects_image, revision FROM questions WHERE exam_id = ? AND id = ? AND deleted_at IS NULL', [examId, onlyQuestionId])
+      : await c.query('SELECT id, type, correct_answer_id, case_id, expects_image, revision FROM questions WHERE exam_id = ? AND deleted_at IS NULL ORDER BY id', [examId]);
     const answers = onlyQuestionId
       ? await c.query('SELECT id, question_id, canonical_order FROM answers WHERE question_id = ? ORDER BY canonical_order', [onlyQuestionId])
       : await c.query('SELECT a.id, a.question_id, a.canonical_order FROM answers a JOIN questions q ON a.question_id = q.id WHERE q.exam_id = ? ORDER BY a.canonical_order', [examId]);
@@ -249,6 +249,7 @@ export class WorkbookStore {
       return {
         id: qid, type: q.type as 'mc', correctAnswerId: q.correct_answer_id as string | null,
         revision: Number(q.revision), caseId: q.case_id as string | null,
+        expectsImage: Boolean(q.expects_image),
         images: imagesByQuestion.get(qid) ?? [],
         answers: answersByQuestion.get(qid) ?? [],
       };
@@ -350,6 +351,16 @@ export class WorkbookStore {
       if(!row)throw new MissingExam();await c.query('DELETE FROM images WHERE id = ?',[imageId]);
       await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?',[id]);
       // Retain private bytes for consistent in-flight exports and future recovery.
+    });
+  }
+  async setExpectsImage(id:string,hash:string,questionId:string,expectsImage:boolean) {
+    return this.authorized(id,hash,async c=>{
+      await lockExam(c, this.db.dialect, id);
+      const rows=await c.query(`SELECT id FROM questions WHERE id = ? AND exam_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM placements WHERE question_id = questions.id)${this.db.dialect==='postgres'?' FOR UPDATE':''}`,[questionId,id]);
+      if(!rows.length)throw new MissingExam();
+      await c.query('UPDATE questions SET expects_image = ?, revision = revision + 1 WHERE id = ?',[this.db.dialect==='sqlite'?Number(expectsImage):expectsImage,questionId]);
+      await c.query('UPDATE exams SET revision = revision + 1 WHERE id = ?',[id]);
+      return {expectsImage};
     });
   }
   async assignCase(id:string,hash:string,questionId:string,revision:number,operation:{kind:'new';name:string}|{kind:'attach';caseId:string}|{kind:'detach'}) {

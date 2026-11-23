@@ -39,3 +39,23 @@ it('recognizes angle-bracket notation like < 7.35 > as non-empty content', () =>
   expect(questionProgress(doc, question)).toBe('started');
   doc.destroy();
 });
+
+it('treats questions expecting an image as started until an image is uploaded', () => {
+  const doc = new Y.Doc();
+  const question: QuestionRecord = {
+    id: questionId, type: 'mc', revision: 0, correctAnswerId: b, expectsImage: true, images: [],
+    answers: [a, b, c, d, e].map((id, order) => ({ id, order })),
+  };
+  const write = (entity: 'question' | 'answer', id: string, text: string) => {
+    const p = new Y.XmlElement('paragraph'), t = new Y.XmlText();
+    t.insert(0, text); p.insert(0, [t]);
+    doc.getXmlFragment(fragmentName(entity, id, 'text')).insert(0, [p]);
+  };
+  expect(questionProgress(doc, question)).toBe('started');
+  write('question', questionId, 'Was zeigt das Bild?');
+  for (const id of [a, b, c, d, e]) write('answer', id, 'Antwort');
+  expect(questionProgress(doc, question)).toBe('started');
+  question.images = [{ id: '550e8400-e29b-41d4-a716-446655440099', mimeType: 'image/png', sizeBytes: 123 }];
+  expect(questionProgress(doc, question)).toBe('complete');
+  doc.destroy();
+});

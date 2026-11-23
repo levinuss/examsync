@@ -14,9 +14,11 @@ export interface ExportQuestionNotice {
 }
 export interface ExportOptions {
   includeIncomplete?: boolean;
+  isCreator?: boolean;
 }
 export async function prepareExport(store:WorkbookStore,id:string,hash:string,version?:Version,media?:PrivateMedia,options:ExportOptions={}) {
   const includeIncomplete = Boolean(options.includeIncomplete);
+  const isCreator = options.isCreator ?? true;
   const snapshot=await store.exportSnapshot(id,hash);
   if(version&&!snapshot.exam.versions.includes(version))throw new ExportError('Diese Klausurversion ist nicht vorhanden.');
   const doc=new Y.Doc();
@@ -56,9 +58,10 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       const allAnswers=(answersByQuestion.get(qid) ?? []).map(a=>({id:String(a.id),text:text('answer',String(a.id),'text'),hint:text('answer',String(a.id),'hint')}));
       const answers=allAnswers.filter(a=>a.text!==null||a.hint!==null||a.id===q.correct_answer_id);
       const sourceImages=imagesByQuestion.get(qid) ?? [];
+      const expectsImage=Boolean(q.expects_image);
       const positions=placementsByQuestion.get(qid) ?? [];
       const inScope=version===undefined||positions.some(p=>p.version===version);
-      if(!stem&&!hint&&!comment&&!sourceImages.length&&!answers.length){
+      if(!stem&&!hint&&!comment&&!sourceImages.length&&!expectsImage&&!answers.length){
         if(inScope)excludedEmpty++;
         continue;
       }
@@ -68,14 +71,17 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       const correctIndex=allAnswers.findIndex(a=>a.id===q.correct_answer_id);
       const hasValidCorrect=correctIndex>=0 && Boolean(allAnswers[correctIndex]?.text);
       const filledAnswers=allAnswers.filter(a=>Boolean(a.text)).length;
+      const missingExpectedImage=expectsImage && sourceImages.length===0;
       const missingRequired:string[]=[];
       if(!stem)missingRequired.push('Fragentext fehlt');
+      if(missingExpectedImage && !isCreator)missingRequired.push('Bild fehlt noch');
       const missingOptional:string[]=[];
       if(!hasValidCorrect)missingOptional.push('keine richtige Antwort ausgewählt');
       if(filledAnswers<STANDARD_ANSWER_COUNT)missingOptional.push(filledAnswers===0?'keine Antwortmöglichkeiten eingetragen':`nur ${filledAnswers} von ${STANDARD_ANSWER_COUNT} Antworten ausgefüllt`);
       else if(answers.some(a=>!a.text))missingOptional.push('eine markierte Antwort hat keinen Text');
+      if(missingExpectedImage && isCreator)missingOptional.push('Bild fehlt noch');
       const reasons=[...missingRequired,...missingOptional];
-      if(missingRequired.length>0 && !includeIncomplete){
+      if((missingRequired.length>0 && !includeIncomplete) || (missingExpectedImage && !isCreator)){
         excludedIncomplete.push({label,reasons});
         continue;
       }

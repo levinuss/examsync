@@ -80,3 +80,24 @@ it('shares a case across questions, rejects stale and cross-exam associations, a
  expect((await change(second,1,{kind:'detach'})).statusCode).toBe(200);
  const after=await metadata(e);expect(after.cases).toHaveLength(1);expect(after.questions.find((q:{id:string})=>q.id===second).caseId).toBeNull();
 });
+it('tracks expectsImage flag and warns or excludes missing expected images on export',async()=>{
+ const e=await exam();
+ const meta=await metadata(e);
+ const q=meta.questions[0],doc=new Y.Doc();
+ for(const [entity,id,value] of [['question',q.id,'Was zeigt das Bild?'],['answer',q.answers[0].id,'A'],['answer',q.answers[1].id,'B'],['answer',q.answers[2].id,'C'],['answer',q.answers[3].id,'D'],['answer',q.answers[4].id,'E']] as const){
+   const p=new Y.XmlElement('paragraph'),t=new Y.XmlText();t.insert(0,value);p.insert(0,[t]);doc.getXmlFragment(fragmentName(entity,id,'text')).insert(0,[p]);
+ }
+ await store.saveDocument(e.id,meta.generation,Y.encodeStateAsUpdate(doc));doc.destroy();
+ await app.inject({method:'POST',url:`/api/exams/${e.id}/questions/${q.id}/answers`,headers:e.headers,payload:{revision:0,operation:{kind:'correct',answerId:q.answers[0].id}}});
+ const toggled=await app.inject({method:'POST',url:`/api/exams/${e.id}/questions/${q.id}/expects-image`,headers:e.headers,payload:{expectsImage:true}});
+ expect(toggled.statusCode).toBe(200);
+ expect((await metadata(e)).questions[0].expectsImage).toBe(true);
+ const exported=(await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}})).json();
+ expect(exported.archive.questions).toHaveLength(1);
+ expect(exported.includedIncomplete).toHaveLength(1);
+ expect(exported.includedIncomplete[0].reasons).toContain('Bild fehlt noch');
+ const png=await sharp({create:{width:2,height:2,channels:3,background:'#345678'}}).png().toBuffer();
+ expect((await upload(e,png)).statusCode).toBe(201);
+ const afterUpload=(await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}})).json();
+ expect(afterUpload.includedIncomplete).toHaveLength(0);
+});

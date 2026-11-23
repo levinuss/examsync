@@ -36,6 +36,13 @@
       "when": 1795098459223,
       "tag": "0004_fk_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795459356686,
+      "tag": "0005_expects_image",
+      "breakpoints": true
     }
   ]
 }

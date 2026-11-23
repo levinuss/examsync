@@ -26,6 +26,7 @@ export const questions = pgTable('questions', {
   id: text('id').primaryKey(), examId: text('exam_id').notNull().references(() => exams.id),
   type: text('type').notNull().default('mc'), correctAnswerId: text('correct_answer_id'), caseId: text('case_id'),
   needsReview: boolean('needs_review').notNull().default(false), isInvalid: boolean('is_invalid').notNull().default(false),
+  expectsImage: boolean('expects_image').notNull().default(false),
   revision: integer('revision').notNull().default(0), deletedAt: text('deleted_at'),
 }, (t): Constraint[] => [unique('question_exam_id').on(t.examId, t.id),
   check('question_type', sql`${t.type} IN ('mc', 'card')`),

@@ -12,8 +12,9 @@ export function questionProgress(doc:Y.Doc,question:QuestionRecord):QuestionProg
   const stem=has('question',question.id,'text');
   const answerHasText=question.answers.map(a=>has('answer',a.id,'text'));
   const correctAnswerIndex=question.answers.findIndex(a=>a.id===question.correctAnswerId);
-  if(isQuestionComplete(stem,answerHasText,correctAnswerIndex))return 'complete';
-  if(stem || question.images?.length || answerHasText.some(Boolean) || correctAnswerIndex>=0 ||
+  const missingExpectedImage = Boolean(question.expectsImage && !question.images?.length);
+  if(!missingExpectedImage && isQuestionComplete(stem,answerHasText,correctAnswerIndex))return 'complete';
+  if(stem || question.images?.length || question.expectsImage || answerHasText.some(Boolean) || correctAnswerIndex>=0 ||
     question.answers.some(a=>has('answer',a.id,'hint')) ||
     has('question',question.id,'hint') || has('question',question.id,'comment'))return 'started';
   return 'empty';

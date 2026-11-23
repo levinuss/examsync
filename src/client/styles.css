@@ -57,6 +57,13 @@
 .correct-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--accent); font-size: 11px; font-weight: 600; }
 
 .question-grid button .question-link-icon { position: absolute; left: 4px; top: 4px; right: auto; bottom: auto; opacity: 0.7; }
+.question-grid button .question-image-icon { position: absolute; left: 4px; bottom: 4px; right: auto; top: auto; }
+.question-grid button .question-image-icon.is-missing { color: #b45309; }
+.question-grid button .question-image-icon.is-present { color: #2c7a53; }
+.question-grid button.active .question-image-icon { color: #fff; }
+.legend-image-missing { color: #b45309; }
+.legend-image-present { color: #2c7a53; }
+.expects-image-toggle { margin-left: auto; }
 .question-grid button .peer-dot { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 1.5px #fff; }
 .question-grid button.active .peer-dot { background: #fbbf24; box-shadow: 0 0 0 1.5px var(--accent); }
 .legend-peer { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d97706; }
