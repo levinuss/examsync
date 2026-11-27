@@ -70,6 +70,45 @@
 .signal-word-hint > span { flex: 1; min-width: 140px; }
 .signal-word-dismiss { border: 0; background: none; color: var(--muted); cursor: pointer; display: inline-grid; place-items: center; padding: 4px; border-radius: 4px; }
 .signal-word-dismiss:hover { background: #dce8ef; color: var(--ink); }
+
+/* Local reference image & browser OCR panel */
+.workbook.has-reference { max-width: 1560px; }
+.workspace.has-reference { grid-template-columns: 224px minmax(0, 1fr) minmax(320px, 430px); }
+.reference-column { position: sticky; top: 20px; min-width: 0; max-height: calc(100dvh - 40px); display: flex; flex-direction: column; }
+.reference-panel { background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 18px; display: flex; flex-direction: column; gap: 12px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.reference-panel.is-dragging { border-color: var(--accent); background: var(--soft); }
+.reference-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.reference-panel-header h3 { font-size: 15px; margin: 0; }
+.reference-privacy { margin: 2px 0 0; font-size: 11px; color: var(--muted); }
+.reference-empty { border: 1px dashed #b8c7d2; border-radius: 4px; background: #fafcfd; padding: 26px 16px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.reference-empty p { margin: 0; line-height: 1.6; }
+.reference-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.reference-zoom-label { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 34px; text-align: center; }
+.reference-stage { border: 1px solid var(--line); border-radius: 4px; background: #f3f6f8; overflow: auto; overscroll-behavior: contain; max-height: 360px; min-height: 160px; flex-shrink: 0; display: grid; place-items: center; padding: 6px; user-select: none; }
+.reference-stage.is-cropping { cursor: crosshair; touch-action: none; }
+.reference-stage-inner { position: relative; display: inline-block; max-width: none; }
+.reference-stage-inner img { display: block; width: 100%; height: auto; pointer-events: none; }
+.reference-crop-box { position: absolute; border: 2px solid var(--accent); background: rgba(32, 83, 113, 0.16); pointer-events: none; }
+.reference-crop-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 4px; background: var(--soft); border: 1px solid #cddbe4; }
+.reference-hint { margin: 0; font-size: 11px; color: var(--ink); }
+.reference-link-btn { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
+.reference-options { border-top: 1px solid #edf0f3; padding-top: 8px; }
+.reference-pin-label { display: inline-flex; align-items: center; gap: 4px; }
+.reference-ocr { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.reference-ocr-progress { font-size: 11px; color: var(--muted); }
+.reference-ocr-result { margin-top: 4px; }
+.reference-feedback { margin: 0; font-size: 12px; color: #2c7a53; }
+.reference-saved-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 5px; vertical-align: middle; }
+@media (max-width: 1120px) {
+  .workspace.has-reference { grid-template-columns: 210px minmax(0, 1fr); }
+  .reference-column { position: static; max-height: none; grid-column: 2; order: -1; }
+  .reference-panel { max-height: none; overflow-y: visible; }
+}
+@media (max-width: 650px) {
+  .workspace.has-reference { display: flex; flex-direction: column; gap: 16px; }
+  .reference-column { order: -1; }
+  .reference-stage { max-height: 280px; }
+}
 .question-grid button .peer-dots { position: absolute; right: 3px; top: 3px; display: inline-flex; align-items: center; gap: 2px; }
 .question-grid button .peer-dot { width: 7px; height: 7px; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 1.5px #fff; }
 .question-grid button.active .peer-dot { box-shadow: 0 0 0 1.5px var(--accent); }

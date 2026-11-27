@@ -46,10 +46,14 @@ export async function createApp(store: WorkbookStore, options: {
   const collaboration=attachCollaboration(app,store,options.origin);
   app.addHook('onRequest', async (request, reply) => {
     const [pathname = ''] = request.url.split('?', 1);
-    const cacheControl = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store';
+    const cacheControl = pathname.startsWith('/assets/')
+      ? 'public, max-age=31536000, immutable'
+      : pathname.startsWith('/ocr/')
+        ? 'public, max-age=86400'
+        : 'no-store';
     reply.header('Cache-Control', cacheControl).header('Referrer-Policy', 'no-referrer')
       .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+      .header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (request.headers.origin && options.origin && request.headers.origin !== options.origin) {
       return reply.code(403).send({ message: 'Diese Herkunft ist nicht erlaubt.' });
     }

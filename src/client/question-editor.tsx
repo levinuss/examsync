@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, type KeyboardEvent } from 'react';
+import * as Y from 'yjs';
 import { Alert, Button, Group, Modal, Select, Radio, Stack } from '@mantine/core';
 import { Plus, Trash2, Download, FileCheck2, X } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
@@ -9,12 +10,14 @@ import { VersionLinks } from './version-links.js';
 import { CaseEditor } from './case-editor.js';
 import { QuestionImages } from './question-images.js';
 import { OptionalField } from './optional-field.js';
+import { hasFieldContent } from './field-content.js';
+import type { OcrInsertResult } from './reference-panel.js';
 import { fragmentName } from '../domain/exam.js';
 import { questionProgress, type QuestionProgress } from './progress.js';
 import type { Archive, Version } from '../omc/archive.js';
 import type { CaseRecord, PlacementRecord, Position, QuestionRecord } from '../storage/workbook.js';
-interface Props {position:Position;hasCases:boolean;cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;onExportReady?:(ready:boolean)=>void;onPeers?:(peers:Record<string,PeerInfo[]>)=>void;exportRequest:number}
-export function QuestionEditor({examId,generation,token,question,questions,refresh,versions,onProgress,onConnection,onExportReady,onPeers,exportRequest,position,hasCases,cases,placements}:Props) {
+interface Props {position:Position;hasCases:boolean;cases:CaseRecord[];placements:PlacementRecord[];versions:Version[];examId:string;generation:string;token:string;question:QuestionRecord|undefined;questions:QuestionRecord[];refresh:()=>void;onProgress:(states:Record<string,QuestionProgress>)=>void;onConnection:(online:boolean)=>void;onExportReady?:(ready:boolean)=>void;onPeers?:(peers:Record<string,PeerInfo[]>)=>void;onRegisterOcrInserter?:(inserter:((payload:{stem?:string;answers?:string[]})=>OcrInsertResult)|null)=>void;exportRequest:number}
+export function QuestionEditor({examId,generation,token,question,questions,refresh,versions,onProgress,onConnection,onExportReady,onPeers,onRegisterOcrInserter,exportRequest,position,hasCases,cases,placements}:Props) {
   const [pendingWrites,setPendingWrites]=useState(0);
   const onPendingChange=useCallback((delta:number)=>setPendingWrites(n=>Math.max(0,n+delta)),[]);
   const session=useCollaboration(examId,generation,token,refresh);
@@ -68,6 +71,49 @@ export function QuestionEditor({examId,generation,token,question,questions,refre
   const orderedAnswers=answerOrder && question
     ? answerOrder.flatMap(id=>question.answers.filter(answer=>answer.id===id))
     : question?.answers ?? [];
+  useEffect(()=>{
+    if(!onRegisterOcrInserter)return;
+    if(!question || !session?.ready || session.revoked){
+      onRegisterOcrInserter(null);
+      return;
+    }
+    const doc=session.doc;
+    const appendPlainText=(fragName:string,value:string)=>{
+      const fragment=doc.getXmlFragment(fragName);
+      const paragraph=new Y.XmlElement('paragraph');
+      const text=new Y.XmlText();
+      text.insert(0,value);
+      paragraph.insert(0,[text]);
+      if(!hasFieldContent(doc,fragName) && fragment.length>0){
+        fragment.delete(0,fragment.length);
+      }
+      fragment.insert(fragment.length,[paragraph]);
+    };
+    onRegisterOcrInserter(payload=>{
+      let insertedStem=false,insertedAnswers=0,skippedAnswers=0;
+      doc.transact(()=>{
+        if(payload.stem?.trim()){
+          appendPlainText(fragmentName('question',question.id,'text'),payload.stem.trim());
+          insertedStem=true;
+        }
+        if(payload.answers?.length){
+          payload.answers.forEach((answerText,index)=>{
+            const target=orderedAnswers[index];
+            if(!target || !answerText.trim())return;
+            const frag=fragmentName('answer',target.id,'text');
+            if(hasFieldContent(doc,frag)){
+              skippedAnswers++;
+            } else {
+              appendPlainText(frag,answerText.trim());
+              insertedAnswers++;
+            }
+          });
+        }
+      });
+      return {insertedStem,insertedAnswers,skippedAnswers};
+    });
+    return ()=>onRegisterOcrInserter(null);
+  },[onRegisterOcrInserter,question,session?.doc,session?.ready,session?.revoked,orderedAnswers]);
   return <><SaveStatus session={session} positionKey={activePositionKey}/>{mutation.error&&<Alert color="red" role="alert">{mutation.error.message}</Alert>}
     {versions.length>1&&session?.ready&&<VersionLinks
       key={`${position.version}/${position.number}`}
