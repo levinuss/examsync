@@ -76,6 +76,7 @@ function Workbook() {
   const allocate=useMutation({mutationFn:(position:{version:Version;number:number})=>api(`/api/exams/${id}/positions`,token,position),onSuccess:refresh});
   const editPath=`/exam/${id}#${token}`;
   useEffect(()=>{if(query.data)remember({name:query.data.exam.name,editPath});},[query.data?.exam.name,editPath]);
+  useEffect(()=>{if(!query.data)return;document.title=`${query.data.exam.name} · ExamSync`;return()=>{document.title='ExamSync · Gemeinsam rekonstruieren';};},[query.data?.exam.name]);
   async function copy(value:string){try{await navigator.clipboard.writeText(value);setCopied('Link kopiert. Du kannst ihn jetzt weitergeben.');}catch{setCopied('Bitte den Link im Feld auswählen und manuell kopieren.');}}
   if(!token)return <main className="message-page"><Brand/><h1>Der Bearbeitungslink fehlt.</h1><p>Öffne den vollständigen Link aus eurer Gruppe. Der Teil nach dem Zeichen # gehört dazu.</p><Button component={Link} to="/">Zur Startseite</Button></main>;
   if(query.isPending)return <main className="message-page"><Brand/><p role="status">Klausur wird geladen …</p><Skeleton height={60} mt="lg"/><Skeleton height={240} mt="lg"/></main>;

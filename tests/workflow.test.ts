@@ -48,6 +48,52 @@ for (const dialect of ['sqlite','postgres'] as const) {
       const unknown=await app.inject({url:'/api/not-a-route'});
       expect(unknown.statusCode).toBe(404);
     });
+    it('renders Open Graph link preview metadata with the exam name for existing exam links', async () => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/exams',
+        payload: { name: 'Innere "A&B" <script>alert(1)</script> $$ $&', questionCount: 10, versions: ['unversioned'] },
+      });
+      expect(created.statusCode).toBe(201);
+      const { exam, editPath } = created.json() as { exam: { id: string }; editPath: string };
+      const escapedTitle = 'Innere &quot;A&amp;B&quot; &lt;script&gt;alert(1)&lt;/script&gt; $$ $&amp; · ExamSync';
+
+      const valid = await app.inject({ url: `/exam/${exam.id}` });
+      expect(valid.statusCode).toBe(200);
+      expect(valid.headers['content-type']).toContain('text/html');
+      expect(valid.headers['content-type']).toContain('utf-8');
+      expect(valid.body).toContain(`<title>${escapedTitle}</title>`);
+      expect(valid.body).toContain(`<meta property="og:title" content="${escapedTitle}">`);
+      expect(valid.body).toContain('<meta property="og:description" content="Klausur gemeinsam auf ExamSync rekonstruieren.">');
+      expect(valid.body).toContain('<meta property="og:site_name" content="ExamSync">');
+      expect(valid.body).not.toContain('<script>alert(1)</script>');
+      expect(valid.body).not.toContain(editPath.split('#')[1]!);
+
+      const upper = await app.inject({ url: `/exam/${exam.id.toUpperCase()}` });
+      expect(upper.statusCode).toBe(200);
+      expect(upper.body).toContain(`<meta property="og:title" content="${escapedTitle}">`);
+
+      const head = await app.inject({ method: 'HEAD', url: `/exam/${exam.id}` });
+      expect(head.statusCode).toBe(200);
+      expect(head.headers['content-type']).toContain('text/html');
+
+      const missing = await app.inject({ url: `/exam/${randomUUID()}` });
+      expect(missing.statusCode).toBe(200);
+      expect(missing.body).toContain('<title>ExamSync · Gemeinsam rekonstruieren</title>');
+      expect(missing.body).toContain('<meta property="og:title" content="ExamSync · Gemeinsam rekonstruieren">');
+      expect(missing.body).not.toContain('Innere');
+
+      const malformed = await app.inject({ url: '/exam/not-a-uuid' });
+      expect(malformed.statusCode).toBe(404);
+
+      await db.transaction(async c => {
+        await c.query('UPDATE exams SET deleted_at = ? WHERE id = ?', [new Date().toISOString(), exam.id]);
+      });
+      const deleted = await app.inject({ url: `/exam/${exam.id}` });
+      expect(deleted.statusCode).toBe(200);
+      expect(deleted.body).toContain('<meta property="og:title" content="ExamSync · Gemeinsam rekonstruieren">');
+      expect(deleted.body).not.toContain('Innere');
+    });
     it('creates hashed capabilities, rejects public IDs and isolates exam access with a single editing capability', async () => {
       const a = await create(), b = await create();
       expect(Object.keys(a).sort()).toEqual(['editPath','exam']);

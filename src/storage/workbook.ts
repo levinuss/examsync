@@ -46,6 +46,12 @@ export class WorkbookStore {
       return work(c, await readExam(c, id));
     });
   }
+  async previewName(id: string): Promise<string | null> {
+    return this.db.transaction(async c => {
+      const row = (await c.query('SELECT name FROM exams WHERE id = ? AND deleted_at IS NULL', [id]))[0];
+      return row ? String(row.name) : null;
+    });
+  }
   async get(id: string, hash: string) {
     return this.authorized(id, hash, async (c, exam) => ({ exam,
       generation: String((await c.query('SELECT generation FROM documents WHERE exam_id = ?', [id]))[0]!.generation),

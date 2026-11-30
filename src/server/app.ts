@@ -4,7 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import staticFiles from '@fastify/static';
 import { randomBytes, createHash } from 'node:crypto';
 import { z, ZodError } from 'zod';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createExamSchema, versionSchema } from '../domain/exam.js';
 import { PrivateMedia, InvalidImage, MAX_IMAGE_BYTES } from './media.js';
@@ -14,6 +14,25 @@ import { WorkbookStore, MissingExam, InvalidPosition } from '../storage/workbook
 export const hashCapability = (value: string) => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 const params = z.object({ id: z.string().uuid() });
+const escapeHtml = (value: string) =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+function renderExamHtml(template: string, examName: string | null): string {
+  if (!examName) return template;
+  const title = escapeHtml(`${examName} · ExamSync`);
+  const description = escapeHtml('Klausur gemeinsam auf ExamSync rekonstruieren.');
+  let html = template.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${title}</title>`);
+  const setMeta = (attr: 'name' | 'property', key: string, content: string) => {
+    const tag = `<meta ${attr}="${key}" content="${content}">`;
+    const pattern = new RegExp(`<meta\\s+[^>]*${attr}=["']${key}["'][^>]*>`, 'i');
+    html = pattern.test(html) ? html.replace(pattern, () => tag) : html.replace(/<\/head>/i, () => `${tag}</head>`);
+  };
+  setMeta('name', 'description', description);
+  setMeta('property', 'og:type', 'website');
+  setMeta('property', 'og:site_name', 'ExamSync');
+  setMeta('property', 'og:title', title);
+  setMeta('property', 'og:description', description);
+  return html;
+}
 export async function createApp(store: WorkbookStore, options: { staticRoot?: string; origin?: string; mediaRoot?:string } = {}) {
   const app = Fastify({ bodyLimit: 16 * 1024, logger: false });
   await app.register(rateLimit, { global: false });
@@ -108,9 +127,15 @@ export async function createApp(store: WorkbookStore, options: { staticRoot?: st
     }
   });
   if (options.staticRoot && existsSync(resolve(options.staticRoot, 'index.html'))) {
+    const indexHtml = readFileSync(resolve(options.staticRoot, 'index.html'), 'utf8');
     await app.register(staticFiles, { root: resolve(options.staticRoot), wildcard: false });
-    app.setNotFoundHandler(async (request, reply) => {
-      if (request.method === 'GET' && /^\/exam\/[a-f0-9-]{36}$/.test(request.url)) return reply.sendFile('index.html');
+    app.get('/exam/:id', async (request, reply) => {
+      const parsed = params.safeParse(request.params);
+      if (!parsed.success) return reply.code(404).send({ message: 'Diese Seite wurde nicht gefunden.' });
+      const name = await store.previewName(parsed.data.id.toLowerCase());
+      return reply.type('text/html; charset=utf-8').send(renderExamHtml(indexHtml, name));
+    });
+    app.setNotFoundHandler(async (_request, reply) => {
       return reply.code(404).send({ message: 'Diese Seite wurde nicht gefunden.' });
     });
   }
