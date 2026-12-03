@@ -41,8 +41,8 @@ describe('OMC schema 1 boundary', () => {
     ]) { const copy = structuredClone(fixture); mutate(copy); expect(archiveSchema.safeParse(copy).success).toBe(false); }
   });
   it('removes executable HTML and external media while retaining supported formatting', () => {
-    expect(sanitize('<script>alert(1)</script><p onclick="x()">H<sub>2</sub>O<img src="https://x"></p><a href="javascript:x()">x</a>'))
-      .toBe('<p>H<sub>2</sub>O</p><a>x</a>');
+    expect(sanitize('<script>alert(1)</script><p onclick="x()">H<sub>2</sub>O <u>wichtig</u><img src="https://x"></p><a href="javascript:x()">x</a>'))
+      .toBe('<p>H<sub>2</sub>O <u>wichtig</u></p><a>x</a>');
     expect(sanitize(null)).toBeNull();
   });
   it('creates a safe archive filename', () => {

@@ -53,6 +53,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   const start=await screen.findByRole('button',{name:'Frage 1 bearbeiten'});
   await waitFor(()=>expect((start as HTMLButtonElement).disabled).toBe(false),{timeout:4000});await user.click(start);
   const stemField=await screen.findByRole('textbox',{name:'Fragentext'});
+  expect(screen.getAllByRole('button',{name:'Unterstrichen'}).length).toBeGreaterThan(0);
   stemField.focus();
   await user.tab();
   expect(document.activeElement).toBe(screen.getByRole('textbox',{name:'Antwort A – Text'}));
@@ -64,7 +65,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   await user.tab();
   expect(document.activeElement).toBe(screen.getAllByText('Antworthinweis',{selector:'summary'})[0]);
   await act(async()=>{
-    editor('Fragentext').commands.insertContent('<p>Welche Aussage ist <strong>nicht</strong> richtig?</p>');
+    editor('Fragentext').commands.insertContent('<p>Welche Aussage ist <strong>nicht</strong> <u>richtig</u>?</p>');
     editor('Antwort A – Text').commands.insertContent('Eine Antwort');
     editor('Antwort B – Text').commands.insertContent('Andere Antwort');
     editor('Antwort C – Text').commands.insertContent('Antwort drei');
@@ -141,7 +142,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   timeoutSpy.mockRestore();
   expect(downloadedName).toBe('Review-Klausur.omcarchive.json');expect(downloadedBlob).toBeTruthy();
   const json=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(downloadedBlob!);});
-  const archive=archiveSchema.parse(JSON.parse(json));expect(archive.questions[0]!.text).toContain('<strong>nicht</strong>');
+  const archive=archiveSchema.parse(JSON.parse(json));expect(archive.questions[0]!.text).toContain('<strong>nicht</strong>');expect(archive.questions[0]!.text).toContain('<u>richtig</u>');
   expect(archive.questions[0]!.answers).toHaveLength(5);
   expect(archive.questions[0]!.answers[0]!.hint).toContain('Hinweis zu A');
   expect(archive.cases[0]!.text).toContain('Ein gemeinsamer Fall.');

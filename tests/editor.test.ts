@@ -28,7 +28,13 @@ describe('collaborative rich text',()=>{
   it('preserves supported formatted content across repeated mounts without duplicating paragraphs',()=>{
     const doc=new Y.Doc();initializeFields(doc,[{id:questionId,type:'mc',correctAnswerId:null,revision:0,answers:[]}]);
     const create=()=>new Editor({element:document.createElement('div'),extensions:collaborativeExtensions(doc,field)});
-    const first=create();first.commands.insertContent('<p>H<sub>2</sub>O · Na<sup>+</sup> · <strong>nicht</strong> <em>richtig</em></p>');const expected=first.getHTML();first.destroy();
-    const second=create();expect(second.getHTML()).toBe(expected);expect(second.getHTML()).toContain('<sub>2</sub>');second.destroy();doc.destroy();
+    const first=create();first.commands.insertContent('<p>H<sub>2</sub>O · Na<sup>+</sup> · <strong>nicht</strong> <em>richtig</em> · <u>wichtig</u></p>');const expected=first.getHTML();first.destroy();
+    const second=create();expect(second.getHTML()).toBe(expected);expect(second.getHTML()).toContain('<sub>2</sub>');expect(second.getHTML()).toContain('<u>wichtig</u>');
+    second.commands.selectAll();
+    second.commands.insertContent('Markiert');
+    second.commands.setTextSelection({from:1,to:9});
+    second.commands.toggleUnderline();
+    expect(second.getHTML()).toContain('<u>Markiert</u>');
+    second.destroy();doc.destroy();
   });
 });

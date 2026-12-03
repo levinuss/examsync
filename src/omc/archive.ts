@@ -47,7 +47,7 @@ export interface MaterializedExam {
   placements: { version: Version; number: number; questionId: string; answerOrder?: string[] }[];
 }
 export const sanitize = (value: string | null): string | null => value === null ? null : sanitizeHtml(value, {
-  allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'ul', 'ol', 'li', 'a', 'sub', 'sup'],
+  allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'a', 'sub', 'sup'],
   allowedAttributes: { a: ['href', 'title'] }, allowedSchemes: ['http', 'https', 'mailto'],
   allowProtocolRelative: false,
 });
