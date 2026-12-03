@@ -67,7 +67,7 @@ export async function createApp(store: WorkbookStore, options: {
     const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     if (status >= 500) request.log.error({ err: error }, 'Unhandled request error');
-    return reply.code(status).send({ message: status === 413 ? (code === 'FST_REQ_FILE_TOO_LARGE' ? 'Ein Bild darf höchstens 8 MB groß sein.' : 'Die Anfrage ist zu groß.') : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
+    return reply.code(status).send({ message: status === 413 ? (code === 'FST_REQ_FILE_TOO_LARGE' ? 'Ein Bild darf höchstens 20 MB groß sein.' : 'Die Anfrage ist zu groß.') : status === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : status === 500 ? 'Speichern ist momentan nicht möglich. Bitte erneut versuchen.' : 'Die Anfrage konnte nicht verarbeitet werden.' });
   });
   function access(header: string | undefined): string {
     if (!header || !/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw new MissingExam();

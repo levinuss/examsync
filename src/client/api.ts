@@ -4,7 +4,7 @@ export async function readResponseError(response: Response, fallback = 'Die Anfr
     const data = (await response.json()) as { message?: unknown };
     if (typeof data?.message === 'string' && data.message.trim()) message = data.message;
   } catch {
-    // Non-JSON error body (e.g. reverse proxy HTML error page)
+    if (response.status === 413) message = 'Die Datei ist für den Server zu groß. Bitte ein kleineres Bild verwenden.';
   }
   return Object.assign(new Error(message), { status: response.status });
 }

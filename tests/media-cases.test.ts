@@ -8,6 +8,7 @@ import * as Y from 'yjs';
 import { openSqlite, migrate } from '../src/storage/database.js';
 import { WorkbookStore } from '../src/storage/workbook.js';
 import { createApp } from '../src/server/app.js';
+import { MAX_IMAGE_BYTES, MAX_STORED_IMAGE_BYTES } from '../src/server/media.js';
 import { fragmentName } from '../src/domain/exam.js';
 let db:ReturnType<typeof openSqlite>,store:WorkbookStore,app:Awaited<ReturnType<typeof createApp>>,root:string;
 beforeEach(async()=>{root=mkdtempSync(join(tmpdir(),'examsync-media-'));db=openSqlite(':memory:');await migrate(db);store=new WorkbookStore(db);app=await createApp(store,{mediaRoot:root});});
@@ -55,8 +56,41 @@ it('exports a large stored PNG as an upload-sized JPEG while keeping the origina
 it('rejects disguised SVG, corrupted files and oversized uploads without storing them',async()=>{
  const e=await exam();
  for(const bytes of [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),Buffer.from('not an image'),Buffer.from([137,80,78,71,13,10,26,10])])expect((await upload(e,bytes)).statusCode).toBe(400);
- expect((await upload(e,Buffer.alloc(8*1024*1024+1))).statusCode).toBe(413);
+ const oversized=await upload(e,Buffer.alloc(MAX_IMAGE_BYTES+1));
+ expect(oversized.statusCode).toBe(413);
+ expect(oversized.json().message).toContain('20 MB');
  expect(readdirSync(root)).toEqual([]);
+});
+it('keeps high-detail JPEGs compact as JPEG without PNG size inflation',async()=>{
+ const e=await exam();
+ const width=2400,height=1800;
+ const jpeg=await sharp(randomBytes(width*height*3),{raw:{width,height,channels:3}}).blur(1.5).jpeg({quality:85}).toBuffer();
+ const response=await upload(e,jpeg,'image/jpeg');
+ expect(response.statusCode).toBe(201);
+ expect(response.json().mimeType).toBe('image/jpeg');
+ expect(response.json().sizeBytes).toBeLessThan(2_000_000);
+ const served=await app.inject({url:`/api/exams/${e.id}/images/${response.json().id}`,headers:e.headers});
+ expect(served.statusCode).toBe(200);
+ expect(served.headers['content-type']).toContain('image/jpeg');
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{includeIncomplete:true}});
+ expect(exported.statusCode).toBe(200);
+ const [mime]=exported.json().archive.questions[0].images[0].base64.split(',');
+ expect(mime).toBe('data:image/jpeg;base64');
+});
+it('falls back to JPEG when a large PNG exceeds the stored PNG size limit',async()=>{
+ const e=await exam();
+ const width=2400,height=1800;
+ const png=await sharp(randomBytes(width*height*3),{raw:{width,height,channels:3}}).blur(1.5).png().toBuffer();
+ expect(png.length).toBeGreaterThan(MAX_STORED_IMAGE_BYTES);
+ expect(png.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
+ const response=await upload(e,png,'image/png');
+ expect(response.statusCode).toBe(201);
+ expect(response.json().mimeType).toBe('image/jpeg');
+ expect(response.json().sizeBytes).toBeLessThanOrEqual(MAX_STORED_IMAGE_BYTES);
+ const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{includeIncomplete:true}});
+ expect(exported.statusCode).toBe(200);
+ const [mime]=exported.json().archive.questions[0].images[0].base64.split(',');
+ expect(mime).toBe('data:image/jpeg;base64');
 });
 it('caps concurrent image uploads and removes files whose metadata insertion fails',async()=>{
  const e=await exam(),png=await sharp({create:{width:1,height:1,channels:3,background:'#112233'}}).png().toBuffer();

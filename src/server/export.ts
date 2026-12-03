@@ -88,7 +88,7 @@ export async function prepareExport(store:WorkbookStore,id:string,hash:string,ve
       const images:MaterializedExam['questions'][number]['images']=[];
       for(const image of sourceImages){
         if(!media)throw new ExportError('Der Bildspeicher ist nicht verfügbar.');
-        const {bytes,mimeType}=await encodeOmcImage(await media.read(String(image.storage_key)));
+        const {bytes,mimeType}=await encodeOmcImage(await media.read(String(image.storage_key)),String(image.mime_type));
         embeddedBytes+=bytes.length;
         if(embeddedBytes>64*1024*1024)throw new ExportError('Die Bilder überschreiten zusammen 64 MB. Bitte eine einzelne Version exportieren.');
         images.push({id:String(image.id),base64:`data:${mimeType};base64,${bytes.toString('base64')}`});
