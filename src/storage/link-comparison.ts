@@ -3,11 +3,11 @@ import * as Y from 'yjs';
 import { fragmentName } from '../domain/exam.js';
 import { fieldText } from '../domain/question-text.js';
 import type { Connection } from './database.js';
-import type { Position } from './workbook.js';
+import { readExistingOmc, type Position } from './workbook.js';
 
 async function readPosition(c: Connection, examId: string, position: Position) {
   const row = (await c.query(
-    'SELECT p.id, q.id AS question_id, q.revision, q.correct_answer_id, q.case_id, k.name AS case_name FROM placements p JOIN questions q ON q.id = p.question_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
+    'SELECT p.id, q.id AS question_id, q.revision, q.correct_answer_id, q.case_id, q.existing_omc_url, q.existing_omc_id, q.existing_omc_note, k.name AS case_name FROM placements p JOIN questions q ON q.id = p.question_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
     [examId, position.version, position.number]))[0];
   if (!row) return null;
   return readQuestion(c, row);
@@ -35,6 +35,7 @@ function describe(entry: Awaited<ReturnType<typeof readQuestion>>, doc: Y.Doc) {
     explanation: text('question',questionId,'comment'),
     caseText: entry.row.case_id ? text('case',String(entry.row.case_id),'text') : '',
     caseName: entry.row.case_name as string | null,
+    existingOmc: readExistingOmc(entry.row),
     imageIds: entry.imageIds,
     answers: entry.answers.map(({id}) => ({
       id: String(id), text: text('answer',String(id),'text'), hint: text('answer',String(id),'hint'),
@@ -46,7 +47,7 @@ function describe(entry: Awaited<ReturnType<typeof readQuestion>>, doc: Y.Doc) {
 
 export async function readOriginalQuestion(c: Connection, examId: string, position: Position) {
   const row = (await c.query(
-    'SELECT q.id AS question_id, q.correct_answer_id, q.case_id, k.name AS case_name, p.previous_answer_order FROM placements p JOIN questions q ON q.id = p.previous_question_id AND q.exam_id = p.exam_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
+    'SELECT q.id AS question_id, q.correct_answer_id, q.case_id, q.existing_omc_url, q.existing_omc_id, q.existing_omc_note, k.name AS case_name, p.previous_answer_order FROM placements p JOIN questions q ON q.id = p.previous_question_id AND q.exam_id = p.exam_id LEFT JOIN cases k ON k.id = q.case_id WHERE p.exam_id = ? AND p.version = ? AND p.question_number = ?',
     [examId, position.version, position.number]))[0];
   if (!row) return null;
   const entry = await readQuestion(c, {...row, id: null}, JSON.parse(String(row.previous_answer_order)));

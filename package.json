@@ -7,6 +7,7 @@
     "node": ">=22.16"
   },
   "scripts": {
+    "test:capacity": "tsx scripts/capacity.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/server/main.ts",

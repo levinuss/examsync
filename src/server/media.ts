@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -93,6 +93,11 @@ export class PrivateMedia {
     const storageKey=`${randomUUID()}.${ext}`;
     await mkdir(this.root,{recursive:true,mode:0o700});await writeFile(this.path(storageKey),output,{flag:'wx',mode:0o600});
     return {storageKey,mimeType,sizeBytes:output.length};
+  }
+  async duplicate(key:string){
+    const target=randomUUID()+key.slice(-4);
+    await copyFile(this.path(key),this.path(target));
+    return target;
   }
   async read(key:string){return readFile(this.path(key));}
   async discard(key:string){await unlink(this.path(key)).catch(()=>{});}

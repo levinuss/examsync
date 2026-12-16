@@ -29,6 +29,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-examsync}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-examsync}
       PRIVATE_MEDIA_PATH: /app/data/media
       APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN must be set in .env}
+      OMC_BASE_URL: ${OMC_BASE_URL:-}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       # Optional OIDC sign-in for exam creation (set all three in .env and uncomment):
       # OIDC_ISSUER: ${OIDC_ISSUER}

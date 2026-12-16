@@ -1,4 +1,5 @@
 export interface ParsedMcOcr {
+  warning?:string;
   stem: string;
   answers: { letter: string; text: string }[];
 }
@@ -12,7 +13,7 @@ export function cleanOcrText(raw: string): string {
     .trim();
 }
 
-const OPTION_LINE = /^\s*\(?([A-H])\)?[.):\-]\s+(.+)$/;
+const OPTION_LINE = /^\s*\(?([A-T])\)?[.):\-]\s+(.+)$/;
 
 export function parseMcOcrText(raw: string): ParsedMcOcr {
   const cleaned = cleanOcrText(raw);
@@ -38,6 +39,7 @@ export function parseMcOcrText(raw: string): ParsedMcOcr {
         answers.push({ letter, text });
         continue;
       }
+      return {stem:cleaned,answers:[],warning:'Antwort '+expectedNext+' erwartet, '+letter+' erkannt. Bitte die Buchstaben prüfen.'};
     }
     if (inAnswers && answers.length > 0) {
       const last = answers[answers.length - 1]!;

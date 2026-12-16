@@ -20,6 +20,7 @@ const app = await createApp(new WorkbookStore(db), {
   staticRoot: resolve('dist/client'),
   origin: process.env.APP_ORIGIN,
   creationOidc: creationOidcFromEnv(process.env),
+  omcBaseUrl: process.env.OMC_BASE_URL,
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   logger: true,
 });

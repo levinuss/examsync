@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { pgTable, text, integer, check, unique, foreignKey, boolean, customType, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, bigint, check, unique, foreignKey, boolean, customType, index } from 'drizzle-orm/pg-core';
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 type Constraint = ReturnType<typeof check> | ReturnType<ReturnType<typeof unique>['on']> | ReturnType<typeof foreignKey>;
 
@@ -7,6 +7,8 @@ export const exams = pgTable('exams', {
   id: text('id').primaryKey(), name: text('name').notNull(), examAt: text('exam_at'),
   hasCases: boolean('has_cases').notNull().default(true),
   questionCount: integer('question_count').notNull(), revision: integer('revision').notNull().default(0),
+  ownerHash: text('owner_hash'),
+  frozen: integer('frozen').notNull().default(0),
   editTokenHash: text('edit_token_hash').notNull(),
   createdAt: text('created_at').notNull(), deletedAt: text('deleted_at'),
 }, t => [check('exam_count_positive', sql`${t.questionCount} > 0`), check('exam_revision_nonnegative', sql`${t.revision} >= 0`)]);
@@ -27,6 +29,9 @@ export const questions = pgTable('questions', {
   type: text('type').notNull().default('mc'), correctAnswerId: text('correct_answer_id'), caseId: text('case_id'),
   needsReview: boolean('needs_review').notNull().default(false), isInvalid: boolean('is_invalid').notNull().default(false),
   expectsImage: boolean('expects_image').notNull().default(false),
+  existingOmcUrl: text('existing_omc_url'),
+  existingOmcId: bigint('existing_omc_id', { mode: 'number' }),
+  existingOmcNote: text('existing_omc_note'),
   revision: integer('revision').notNull().default(0), deletedAt: text('deleted_at'),
 }, (t): Constraint[] => [unique('question_exam_id').on(t.examId, t.id),
   check('question_type', sql`${t.type} IN ('mc', 'card')`),
@@ -86,6 +91,6 @@ export const documents = pgTable('documents', {
 // Portable structure manifest includes retained private image keys; no inline HTML.
 export const snapshots = pgTable('snapshots', {
   id: text('id').primaryKey(), examId: text('exam_id').notNull().references(() => exams.id),
-  generation: text('generation').notNull(), structureJson: text('structure_json').notNull(),
+  generation: text('generation').notNull(), reason: text('reason').notNull().default('Sicherung'), structureJson: text('structure_json').notNull(),
   state: bytea('state').notNull(), createdAt: text('created_at').notNull(),
-});
+}, t=>[index('snapshots_exam_created').on(t.examId,t.createdAt)]);

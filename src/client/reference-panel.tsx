@@ -7,6 +7,7 @@ import { prepareImageForOcr, recognizeGermanText, type CropRect, type OcrProgres
 import type { Version } from '../omc/archive.js';
 
 export interface OcrInsertResult {
+  tooMany?:boolean;
   insertedStem: boolean;
   insertedAnswers: number;
   skippedAnswers: number;
@@ -42,6 +43,12 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
+  const job=useRef(0);
+  useEffect(()=>{
+    job.current++;
+    setOcrText('');setOcrBusy(false);setOcrProgress(null);
+    return ()=>{job.current++;};
+  },[storageKey,record]);
   useEffect(() => {
     if (pinned && record) return;
     let cancelled = false;
@@ -52,6 +59,7 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
     setZoom(1);
     setPreviousBlobs([]);
     setOcrText('');
+    setRecord(null);
     void getReferenceImage(storageKey).then(loaded => {
       if (!cancelled) setRecord(loaded);
     });
@@ -206,6 +214,7 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
 
   async function runOcr() {
     if (!record || ocrBusy) return;
+    const run=++job.current;
     setOcrBusy(true);
     setError('');
     setFeedback('');
@@ -213,13 +222,16 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
     try {
       const text = await recognizeGermanText(record.blob, {
         crop: crop && crop.width >= 0.02 && crop.height >= 0.02 ? crop : null,
-        onProgress: setOcrProgress,
+        onProgress: progress=>{if(run===job.current)setOcrProgress(progress);},
       });
+      if(run!==job.current)return;
       setOcrText(text);
       if (!text) setFeedback('Kein Text erkannt. Tipp: Bild ggf. drehen oder auf die gewünschte Frage zuschneiden.');
     } catch (err) {
+      if(run!==job.current)return;
       setError(err instanceof Error ? err.message : 'Texterkennung fehlgeschlagen.');
     } finally {
+      if(run!==job.current)return;
       setOcrBusy(false);
       setOcrProgress(null);
     }
@@ -258,6 +270,7 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
       setFeedback('Öffne zuerst die Frage („Frage bearbeiten“), um Text einzufügen.');
       return;
     }
+    if(result.tooMany){setError('Bitte zuerst weitere Antwortfelder hinzufügen.');return;}
     const parts: string[] = [];
     if (result.insertedStem) parts.push('Fragentext');
     if (result.insertedAnswers > 0) parts.push(`${result.insertedAnswers} Antworten`);
@@ -302,6 +315,7 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
         }}
       />
 
+      {record?.temporary&&<Alert color="yellow">Dieses Foto ist nur bis zum Neuladen verfügbar. Lokaler Speicher ist nicht verfügbar oder voll.</Alert>}
       {!record ? (
         <div className="reference-empty">
           <ImagePlus size={26} strokeWidth={1.4} aria-hidden="true" />
@@ -433,6 +447,8 @@ export function ReferencePanel({ examId, version, questionNumber, canInsert, onI
                   value={ocrText}
                   onChange={e => setOcrText(e.currentTarget.value)}
                 />
+                {parsed.warning&&<Alert color="yellow">{parsed.warning}</Alert>}
+                {parsed.answers.length>=2&&<details><summary>Zuordnung ansehen</summary>{parsed.answers.map(a=><p key={a.letter}>{a.letter} · {a.text}</p>)}</details>}
                 <Group gap="xs" mt="xs" wrap="wrap">
                   <Button size="compact-xs" variant="default" leftSection={<Copy size={13} />} onClick={() => { void copyOcr(); }}>
                     Kopieren

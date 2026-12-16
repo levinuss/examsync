@@ -34,7 +34,7 @@ automatically loaded. Export variables in your shell or process manager.
 
 For PostgreSQL, supply `DATABASE_DIALECT=postgres` and `DATABASE_URL` before starting.
 Use an empty database for first setup and take backups before applying future
-migrations. PostgreSQL execution has not been verified in this workspace; see below.
+migrations. The workflow suite has been exercised against a disposable PostgreSQL 17 database.
 
 ## Optional sign-in for creating exams
 
@@ -48,7 +48,36 @@ HTTPS origin as `APP_ORIGIN` (loopback HTTP is supported for local development).
 
 ExamSync keeps the creator signed in for up to one hour or until the app process
 restarts. Anyone with an edit link can open, edit and export that exam without
-signing in, including when the identity provider is unavailable.
+signing in, including when the identity provider is unavailable. The signed session
+identifies the creator by a hash of the verified issuer and subject. A different
+signed-in creator with the edit link has ordinary contributor access. If the
+session expires, sign in again on the home page and reopen the same exam.
+
+Without OIDC, a one-year HttpOnly cookie identifies the creating browser. Clearing
+it or switching browsers loses organizer access. Exams predating the organizer
+migration have no recorded owner. They remain editable and exportable by link.
+No visitor can claim them automatically.
+
+## Organizer controls and recovery
+
+Open a position, wait for saving to finish and choose **Verwalten**. The creator
+can edit exam settings, pause/resume editing, create and restore snapshots,
+rotate the shared link and soft-delete the exam. Everyone retains export access
+during a pause. Rotation invalidates old exam and question links. Restore, rotation,
+pause, resume and deletion disconnect active editors and change the document
+generation. Ask contributors to finish syncing first. Offline edits from an older
+generation cannot replay into a restored exam. A deleted exam remains in storage
+and is inaccessible through the app.
+
+Snapshots capture the persisted Yjs state and SQL content including prior versions
+and references to immutable files. The app keeps the latest 30 per exam. Document
+saves create a checkpoint when no snapshot exists in the last five minutes.
+Additional checkpoints precede destructive changes such as linking, removing
+answers or images and restoring an earlier snapshot. Immediate removal undo is
+offered for 90 seconds and requires unchanged exam structure. Take separate,
+coordinated database and private media backups for disaster recovery. Snapshots
+share the same database and files as live content. Local reference photos stay
+on the device.
 
 ## Current checkpoint
 
@@ -56,7 +85,7 @@ Create an exam, keep and share its single editing link, select a version,
 and open numbered question positions. New versioned exams offer A through D.
 Reloading or restarting the server preserves
 exams and positions. Concurrent selection of one position returns the same question.
-Public IDs and wrong secrets cannot read an editing endpoint. There is no exam deletion endpoint or user-facing link rotation.
+Public IDs and wrong secrets cannot read an editing endpoint. The shared link does not grant organizer access.
 Only token hashes are stored in SQL. Recent links remain in this browser's local
 storage; anyone using that browser profile can access them.
 
@@ -77,9 +106,9 @@ exportable questions. Untouched empty answer placeholders are omitted. The corre
 passed manual OMC v0.32.0 import; the newly connected editor-to-export workflow still
 needs manual verification.
 
-Question images can now be uploaded or pasted into the question editor. Each image
-is limited to 8 MB / 24 megapixels, decoded, resized to at most 2400×2400 and re-encoded
-as PNG without EXIF. Images are stored under PRIVATE_MEDIA_PATH outside the public
+Question images can now be uploaded or pasted into the question editor. Each upload
+is limited to 20 MB / 50 megapixels, decoded, resized to at most 2400×2400 and re-encoded
+as PNG or JPEG up to 8 MB without EXIF. Images are stored under PRIVATE_MEDIA_PATH outside the public
 frontend. Previews use authorized fetches; exports embed the bytes. GIFs use their
 first frame. Up to eight images can be attached to a question. Removed image files
 are retained privately for in-flight exports and future recovery; a bounded cleanup
@@ -89,7 +118,12 @@ Shared cases can be created, assigned to several questions, detached without del
 the content, and collaboratively edited. Their formatted text is limited to 4,000
 characters for OMC compatibility.
 
-Empty question slots require an explicit start action regardless of navigation.
+Empty question slots require an explicit start action regardless of navigation, or can
+be flagged directly as a 1:1 existing OMC question ("1:1-Altfrage") by link (sanitizing
+`/decks/<deck>/questions/<id>` URLs to `/questions/<id>`). Flagged slots count as handled
+in progress, preserve any earlier local draft/Yjs content non-destructively, and appear in
+a deduplicated post-import checklist on export (with copyable links and OMC question IDs).
+Set optional `OMC_BASE_URL` to restrict links to one OMC instance and allow bare question IDs.
 Filled optional fields open automatically. There is one export scope for unversioned
 exams; versioned exams distinguish all versions together from one version in its
 original question order. Empty questions are excluded and reported; an entirely empty
@@ -99,23 +133,38 @@ The app authors MC questions only. Flashcard authoring, manual answer reordering
 archive import are outside scope. Upstream archive fixtures still exercise the OMC
 format, including card content; the fixture converter lives only in tests.
 
-In an exam with multiple versions, use **Mit anderer Version verknüpfen** to
-compare two positions. Choose the question to share. New links use the shared
-question’s answer order. Edits then appear in both versions. Use
-**Frühere Fassung ansehen** to look up and copy details from the replaced question. Use
-**Verknüpfung lösen** on the linked position to restore its previous question
-or empty slot. Matching question stems are suggested after normalizing case
-and whitespace. Dismissals are saved in the current browser.
+## Reconstruction and export
 
-Full-project snapshots/backup/restore, bounded retained-media
-cleanup and capacity testing remain unfinished. Manual phone and OMC review of
-images/cases is the next checkpoint.
+Use **Link teilen** for the exam or for the current numbered position. Both
+links grant the same editing access. A position link opens the selected sheet
+and number even when the recipient had a different position saved.
 
-The previous create/reopen checkpoint was deferred by the user. When available,
-verify in two independent browser contexts: create → share → choose the same question
-→ edit together → undo locally → choose an answer → wait for “Gespeichert” → reload
-and restart the server → export and import into OMC. Also test typing offline and
-refreshing before reconnecting, and an unversioned exam on a phone.
+Versioned exams always offer A–D. **Versionen abgleichen** shows recorded
+questions and their known positions. Missing mappings and unused variants
+never prevent completion. The editor suggests up to three candidates from
+other sheets using partial stems, character trigrams, shared words and
+unordered answer text. Identical recorded OMC references are also suggested.
+There are no external lookups. Check negations, figures and wording before
+choosing which version to keep. Suggestions never link automatically.
+
+The link dialog maps unambiguous permutations by answer text. For an empty
+position, expand the answer-order option if the paper uses another order.
+Confirm uncertain mappings and conflicting solutions explicitly. Optional
+merging fills empty fields, keeps the selected solution when present, and
+copies images when the chosen question has none. The earlier question stays
+available for reference. Unlinking restores its old mapping. Changes already
+made to the shared question remain there.
+
+Paste a question with A), B), etc. on separate lines into the stem for a
+split preview. Gaps or repeated letters need correction before splitting.
+Outside text inputs, Alt + Page Up/Down navigates and Alt + 1–5 selects an answer.
+
+Export checks field completeness, missing images, length limits and selected
+scope. Single-sheet checks include unopened positions. Combined checks count
+linked questions once and list existing OMC references separately. The app
+builds the image archive at download time and requests a fresh check when
+the underlying state changes. The OMC checklist is local to the browser and
+export scope. Reset it before adding questions to another destination deck.
 
 ## Verification
 
@@ -152,8 +201,12 @@ Do not expose this unfinished application publicly yet.
 
 Live integration tests bind an ephemeral loopback port. Restricted sandboxes must
 allow that operation; they are not silently skipped. PostgreSQL tests still require
-the explicit test database URL. No load-capacity or mobile reliability measurement
-has been performed.
+the explicit test database URL. Use `npm run test:capacity` for a local stress smoke test. It starts an
+isolated SQLite server in a child process with 150 simulated WebSocket clients,
+four variants, concurrent position creation, three edit bursts, small image
+uploads, simultaneous exports and an offline reconnect. It checks persisted
+text and reports acknowledgement latency, server event-loop delay and peak
+memory. This is a local simulation without browser rendering or real devices.
 
 ## Review readiness
 

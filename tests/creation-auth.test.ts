@@ -12,7 +12,7 @@ it('requires OIDC for creating exams and accepts a shared link without a login s
   const db = openSqlite(':memory:');
   await migrate(db);
   const app = await createApp(new WorkbookStore(db), { origin, creationOidc: { issuer, clientId, clientSecret: 'test-client-secret' } });
-  let authorization: URL;
+  let authorization: URL,subject='creator';
   vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
     const url = String(input);
     if (url === `${issuer}/.well-known/openid-configuration`) return Response.json({
@@ -28,7 +28,7 @@ it('requires OIDC for creating exams and accepts a shared link without a login s
     const now = Math.floor(Date.now() / 1000);
     const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString('base64url');
     const unsigned = `${encode({ alg: 'RS256', kid: 'test' })}.${encode({
-      iss: issuer, sub: 'creator', aud: clientId, exp: now + 300, iat: now, nonce: authorization.searchParams.get('nonce'),
+      iss: issuer, sub: subject, aud: clientId, exp: now + 300, iat: now, nonce: authorization.searchParams.get('nonce'),
     })}`;
     const idToken = `${unsigned}.${sign('RSA-SHA256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
     return Response.json({ access_token: 'test-token', token_type: 'Bearer', id_token: idToken });
@@ -62,7 +62,14 @@ it('requires OIDC for creating exams and accepts a shared link without a login s
     const { exam, editPath } = created.json();
     const editHeaders = { authorization: `Bearer ${editPath.split('#')[1]}` };
     const examUrl = `/api/exams/${exam.id}`;
-    expect((await app.inject({ url: examUrl, headers: editHeaders })).statusCode).toBe(200);
+    expect((await app.inject({url:examUrl,headers:editHeaders})).json().organizer).toBe(false);
+    expect((await app.inject({url:examUrl,headers:{...editHeaders,cookie}})).json().organizer).toBe(true);
+    subject='another-creator';
+    const other=await app.inject({url:callback+authorization.searchParams.get('state'),headers});
+    const second=other.cookies.find(c=>c.name===session.name)!;
+    const visitor={...editHeaders,cookie:second.name+'='+second.value};
+    expect((await app.inject({url:examUrl,headers:visitor})).json().organizer).toBe(false);
+    expect((await app.inject({method:'POST',url:examUrl+'/manage',headers:visitor,payload:{action:'rotate',revision:0}})).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: `${examUrl}/positions`, headers: editHeaders, payload: { version: 'A', number: 1 } })).statusCode).toBe(201);
   } finally {
     vi.unstubAllGlobals();

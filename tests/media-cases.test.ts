@@ -13,7 +13,7 @@ import { fragmentName } from '../src/domain/exam.js';
 let db:ReturnType<typeof openSqlite>,store:WorkbookStore,app:Awaited<ReturnType<typeof createApp>>,root:string;
 beforeEach(async()=>{root=mkdtempSync(join(tmpdir(),'examsync-media-'));db=openSqlite(':memory:');await migrate(db);store=new WorkbookStore(db);app=await createApp(store,{mediaRoot:root});});
 afterEach(async()=>{await app.close();await db.close();rmSync(root,{recursive:true,force:true});});
-async function exam(){const created=(await app.inject({method:'POST',url:'/api/exams',payload:{name:'Klausur',questionCount:3,versions:['A','B']}})).json();const headers={authorization:`Bearer ${created.editPath.split('#')[1]}`};const questionId=(await app.inject({method:'POST',url:`/api/exams/${created.exam.id}/positions`,headers,payload:{version:'A',number:1}})).json().questionId;return {id:created.exam.id as string,headers,questionId:questionId as string};}
+async function exam(){const response=(await app.inject({method:'POST',url:'/api/exams',payload:{name:'Klausur',questionCount:3,versions:['A','B']}}));const created=response.json();const headers={cookie:response.headers['set-cookie']!.toString().split(';')[0]!,authorization:`Bearer ${created.editPath.split('#')[1]}`};const questionId=(await app.inject({method:'POST',url:`/api/exams/${created.exam.id}/positions`,headers,payload:{version:'A',number:1}})).json().questionId;return {id:created.exam.id as string,headers,questionId:questionId as string};}
 async function metadata(e:Awaited<ReturnType<typeof exam>>){return (await app.inject({url:`/api/exams/${e.id}`,headers:e.headers})).json();}
 function multipart(bytes:Buffer,mime='image/png'){const boundary='examsync-file-boundary';return {headers:{'content-type':`multipart/form-data; boundary=${boundary}`},payload:Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="image.png"\r\nContent-Type: ${mime}\r\n\r\n`),bytes,Buffer.from(`\r\n--${boundary}--\r\n`)])};}
 async function upload(e:Awaited<ReturnType<typeof exam>>,bytes:Buffer,mime?:string){const form=multipart(bytes,mime);return app.inject({method:'POST',url:`/api/exams/${e.id}/questions/${e.questionId}/images`,headers:{...e.headers,...form.headers},payload:form.payload});}
@@ -29,12 +29,15 @@ it('validates raster content, protects image access, embeds bytes, and excludes 
  const meta=await metadata(e);expect(meta.questions[0].images[0]).not.toHaveProperty('storageKey');
  await app.inject({method:'POST',url:`/api/exams/${e.id}/positions`,headers:e.headers,payload:{version:'A',number:2}});
  const exported=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{version:'A',includeIncomplete:true}});
- expect(exported.statusCode).toBe(200);expect(exported.json().excludedEmpty).toBe(1);expect(exported.json().archive.questions).toHaveLength(1);
+ expect(exported.statusCode).toBe(200);expect(exported.json().excludedEmpty).toBe(2);expect(exported.json().missing).toEqual([2,3]);expect(exported.json().archive.questions).toHaveLength(1);
  expect(Buffer.from(exported.json().archive.questions[0].images[0].base64.split(',')[1],'base64')).toEqual(served.rawPayload);
  expect((await app.inject({url:`/data/media/${readdirSync(root)[0]}`})).statusCode).toBe(404);
- expect((await app.inject({method:'DELETE',url,headers:e.headers})).statusCode).toBe(204);
+ const removed=await app.inject({method:'DELETE',url,headers:e.headers});expect(removed.statusCode).toBe(204);
  expect((await app.inject({url,headers:e.headers})).statusCode).toBe(404);
  const empty=await app.inject({method:'POST',url:`/api/exams/${e.id}/export`,headers:e.headers,payload:{}});expect(empty.statusCode).toBe(422);expect(empty.json().message).toContain('keine Fragen mit Inhalt');
+ const undo=await app.inject({method:'POST',url:`/api/exams/${e.id}/undo-removal`,headers:e.headers,payload:{key:removed.headers['x-undo-key']}});
+ expect(undo.statusCode).toBe(200);
+ expect((await app.inject({url,headers:e.headers})).rawPayload).toEqual(served.rawPayload);
 });
 it('exports a large stored PNG as an upload-sized JPEG while keeping the original',async()=>{
  const e=await exam();

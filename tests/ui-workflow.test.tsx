@@ -50,7 +50,8 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   expect(link.value).toMatch(/\/exam\/[a-f0-9-]{36}#[A-Za-z0-9_-]{43}$/);
   const editPath=new URL(link.value).pathname+new URL(link.value).hash;
   await user.click(within(dialog).getByRole('button',{name:'Schließen'}));
-  const start=await screen.findByRole('button',{name:'Frage 1 bearbeiten'});
+  // The empty state loads with the lazy editor before the collaboration session connects.
+  const start=await screen.findByRole('button',{name:'Frage 1 bearbeiten'},{timeout:5000});
   await waitFor(()=>expect((start as HTMLButtonElement).disabled).toBe(false),{timeout:4000});await user.click(start);
   const stemField=await screen.findByRole('textbox',{name:'Fragentext'});
   expect(screen.getAllByRole('button',{name:'Unterstrichen'}).length).toBeGreaterThan(0);
@@ -95,6 +96,9 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
     return fetchApi(input,init);
   });
   await act(async()=>{const response=await server.inject({method:'POST',url:`/api/exams/${examId}/questions/${question.id}/answers`,headers:{authorization:`Bearer ${token}`},payload:{revision:question.revision,operation:{kind:'add'}}});expect(response.statusCode).toBe(200);});
+  // A targeted answer update still arrives while full metadata reads fail.
+  await screen.findByRole('textbox',{name:'Antwort F – Text'});
+  await act(async()=>{await server.inject({method:'POST',url:`/api/exams/${examId}/positions`,headers:{authorization:`Bearer ${token}`},payload:{version:'unversioned',number:3}});});
   const retry=await screen.findByRole('button',{name:'Übersicht erneut laden'});
   expect(screen.getByRole('textbox',{name:'Fragentext'})).toBe(field);
   expect(document.activeElement).toBe(field);
@@ -110,7 +114,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
   expect(screen.queryByRole('textbox',{name:'Fragentext'})).toBeNull();
   expect(screen.getByRole('button',{name:'Frage 2 bearbeiten'})).toBeTruthy();
   const beforeOpening=(await server.inject({url:`/api/exams/${examId}`,headers:{authorization:`Bearer ${token}`}})).json();
-  expect(beforeOpening.placements).toHaveLength(1);
+  expect(beforeOpening.placements.map((p:{number:number})=>p.number)).toEqual([1,3]);
   await user.click(screen.getByRole('button',{name:'Frage 1, Vollständig'}));
   await screen.findByRole('textbox',{name:'Fragentext'});
   expect(editor('Fragentext').getText()).toContain('Welche Aussage ist nicht richtig?');
@@ -139,6 +143,7 @@ it('creates, collaboratively edits, keeps focus during metadata refresh, saves, 
     return realSetTimeout(fn, delay, ...args);
   }) as typeof setTimeout);
   await user.click(download);
+  await waitFor(()=>expect(downloadedBlob).toBeTruthy());
   timeoutSpy.mockRestore();
   expect(downloadedName).toBe('Review-Klausur.omcarchive.json');expect(downloadedBlob).toBeTruthy();
   const json=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(downloadedBlob!);});
@@ -229,7 +234,7 @@ it('shows sign-in in place of the creation form when OIDC is required',async()=>
   expect(screen.queryByRole('textbox',{name:'Klausurname'})).toBeNull();
 });
 
-it('links duplicate questions in the shared answer order and keeps the replaced question available',async()=>{
+it('links duplicate questions preserving each answer order and keeps the replaced question available',async()=>{
   const created=(await server.inject({method:'POST',url:'/api/exams',payload:{name:'Doppelte Fragen',questionCount:3,versions:['A','B']}})).json();
   const url=`/api/exams/${created.exam.id}`;
   const headers={authorization:`Bearer ${created.editPath.split('#')[1]}`};
@@ -246,6 +251,9 @@ it('links duplicate questions in the shared answer order and keeps the replaced 
   }
   write('question',a,'Welche Aussage ist richtig?');
   write('question',b,'Welche   Aussage ist richtig?');
+  const explanation=new Y.XmlElement('paragraph'),explanationText=new Y.XmlText();
+  explanationText.insert(0,'Ergänzung aus B');explanation.insert(0,[explanationText]);
+  doc.getXmlFragment(fragmentName('question',b,'comment')).insert(0,[explanation]);
   write('question',alreadyLinked,'Welche Aussage ist richtig?');
   const answerIds=(id:string)=>meta.questions.find((question:{id:string})=>question.id===id).answers.map((answer:{id:string})=>answer.id) as string[];
   answerIds(a).forEach((id,index)=>write('answer',id,`Option ${index+1}`));
@@ -269,7 +277,10 @@ it('links duplicate questions in the shared answer order and keeps the replaced 
   render(<StrictMode><App/></StrictMode>);
   await screen.findByText('Gespeichert',{exact:true},{timeout:6000});
   expect(screen.queryByText('Mögliches Duplikat in A/1')).toBeNull();
-  await user.click(screen.getByRole('button',{name:'Mit anderer Version verknüpfen'}));
+  const tools=within(screen.getByRole('group',{name:'Fragewerkzeuge'}));
+  expect(tools.getByRole('button',{name:'Versionen abgleichen'})).toBeTruthy();
+  expect(tools.getByRole('button',{name:'Klausurbogen'})).toBeTruthy();
+  await user.click(tools.getByRole('button',{name:'Mit anderer Version verknüpfen'}));
   const modal=within(await screen.findByRole('dialog',{name:'Fragen verknüpfen'}));
   expect(modal.queryByRole('option',{name:'Version A · Frage 3'})).toBeNull();
   await user.selectOptions(modal.getByLabelText('Frage aus anderer Version'),'A/1');
@@ -278,9 +289,10 @@ it('links duplicate questions in the shared answer order and keeps the replaced 
   await user.click(modal.getByRole('radio',{name:'A/1 behalten'}));
   expect(modal.queryByLabelText('Antwort D auf Bogen B')).toBeNull();
   await user.click(modal.getByRole('button',{name:'Fragen verknüpfen'}));
-  await screen.findByText(/Gemeinsame Frage mit A\/1/);
-  expect((screen.getByRole('radio',{name:'Antwort B als richtig markieren'}) as HTMLInputElement).checked).toBe(true);
-  expect(editor('Antwort B – Text').getText()).toBe('Option 2');
+  await screen.findByText(/Gemeinsame Frage mit A\/1/,{},{timeout:4000});
+  expect((screen.getByRole('radio',{name:'Antwort D als richtig markieren'}) as HTMLInputElement).checked).toBe(true);
+  expect(editor('Antwort D – Text').getText()).toBe('Option 2');
+  await waitFor(()=>expect(editor('Erklärung').getText()).toBe('Ergänzung aus B'));
   const reference=within(await screen.findByRole('region',{name:'Frühere Fassung'}));
   await reference.findByText('Option 2');
   expect(reference.getAllByRole('listitem').map(item=>item.textContent))
@@ -289,4 +301,127 @@ it('links duplicate questions in the shared answer order and keeps the replaced 
   expect(screen.queryByRole('region',{name:'Frühere Fassung'})).toBeNull();
   await user.click(screen.getByRole('button',{name:'Frühere Fassung B/2 ansehen'}));
   expect(await screen.findByRole('region',{name:'Frühere Fassung'})).toBeTruthy();
+},20000);
+
+it('flags 1:1 existing OMC questions, preserves drafts across un-flagging, detects duplicate OMC links, and renders export checklists', async () => {
+  const created = (await server.inject({
+    method: 'POST',
+    url: '/api/exams',
+    payload: { name: 'Altfragen-Klausur', questionCount: 3, versions: ['A', 'B'], hasCases: false },
+  })).json();
+  localStorage.setItem(`examsync:version:${created.exam.id}`, JSON.stringify('A'));
+  window.history.replaceState(null, '', created.editPath);
+  const user = userEvent.setup();
+  const writeClipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  render(<StrictMode><App /></StrictMode>);
+
+  await screen.findByRole('heading', { name: 'Frage 01' });
+  const flagBtn = await screen.findByRole('button', { name: 'Als 1:1-Altfrage markieren' });
+  await waitFor(() => expect((flagBtn as HTMLButtonElement).disabled).toBe(false), { timeout: 4000 });
+  await user.click(flagBtn);
+
+  const modal = within(await screen.findByRole('dialog', { name: 'Als 1:1-Altfrage markieren' }));
+  await user.type(modal.getByRole('textbox', { name: /OMC-Fragenlink/ }), 'https://omc.example.org/decks/42/questions/987?view=1');
+  expect(modal.getByText('https://omc.example.org/questions/987')).toBeTruthy();
+  await user.type(modal.getByRole('textbox', { name: /Kurze Notiz/ }), 'Pharmako 2024');
+  await user.click(modal.getByRole('button', { name: 'Als 1:1-Altfrage speichern' }));
+
+  await screen.findByRole('button', { name: 'Frage 1, 1:1 Altfrage' });
+  const card = within(await screen.findByRole('region', { name: '1:1-Altfrage aus OMC' }));
+  expect(card.getByRole('link', { name: 'https://omc.example.org/questions/987' }).getAttribute('href'))
+    .toBe('https://omc.example.org/questions/987');
+  expect(card.getByText('Pharmako 2024')).toBeTruthy();
+  expect(screen.getByText('erledigt (davon 1 Altfragen)')).toBeTruthy();
+
+  // "Offen" hides Question 1; "Erledigt" shows Question 1.
+  await user.click(screen.getByRole('radio', { name: 'Offen' }));
+  expect(screen.queryByRole('button', { name: 'Frage 1, 1:1 Altfrage' })).toBeNull();
+  await user.click(screen.getByRole('radio', { name: 'Erledigt' }));
+  expect(screen.getByRole('button', { name: 'Frage 1, 1:1 Altfrage' })).toBeTruthy();
+  await user.click(screen.getByRole('radio', { name: 'Alle' }));
+
+  // Un-flag Question 1, type a draft, re-flag (seeing preservation warning), then un-flag again to confirm draft persists.
+  await user.click(card.getByRole('button', { name: 'Markierung aufheben' }));
+  await screen.findByRole('textbox', { name: 'Fragentext' });
+  await act(async () => {
+    editor('Fragentext').commands.insertContent('Erhaltener Entwurf');
+  });
+  await screen.findByText('Gespeichert', { exact: true }, { timeout: 4000 });
+  await user.click(screen.getByRole('button', { name: 'Als 1:1-Altfrage markieren' }));
+  const reflagModal = within(await screen.findByRole('dialog', { name: 'Als 1:1-Altfrage markieren' }));
+  expect(reflagModal.getByText('Vorhandene Inhalte bleiben erhalten')).toBeTruthy();
+  await user.type(reflagModal.getByRole('textbox', { name: /OMC-Fragenlink/ }), 'https://omc.example.org/questions/987');
+  await user.type(reflagModal.getByRole('textbox', { name: /Kurze Notiz/ }), 'Pharmako 2024');
+  await user.click(reflagModal.getByRole('button', { name: 'Als 1:1-Altfrage speichern' }));
+  await screen.findByRole('region', { name: '1:1-Altfrage aus OMC' }, { timeout: 4000 });
+
+  await user.click(screen.getByRole('button', { name: 'Markierung aufheben' }));
+  await screen.findByRole('textbox', { name: 'Fragentext' });
+  expect(editor('Fragentext').getText()).toContain('Erhaltener Entwurf');
+  await user.click(screen.getByRole('button', { name: 'Als 1:1-Altfrage markieren' }));
+  const reflagAgain = within(await screen.findByRole('dialog', { name: 'Als 1:1-Altfrage markieren' }));
+  await user.type(reflagAgain.getByRole('textbox', { name: /OMC-Fragenlink/ }), 'https://omc.example.org/questions/987');
+  await user.type(reflagAgain.getByRole('textbox', { name: /Kurze Notiz/ }), 'Pharmako 2024');
+  await user.click(reflagAgain.getByRole('button', { name: 'Als 1:1-Altfrage speichern' }));
+  await screen.findByRole('region', { name: '1:1-Altfrage aus OMC' });
+
+  // Also add an unlinked duplicate in B/2 pointing to the same OMC URL and verify duplicate banner surfaces.
+  const token = created.editPath.split('#')[1]!;
+  await server.inject({
+    method: 'POST',
+    url: `/api/exams/${created.exam.id}/positions`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { version: 'B', number: 2, existingOmc: { url: 'https://omc.example.org/questions/987' } },
+  });
+  await user.click(screen.getByRole('button', { name: 'Frage 2, Leer' }));
+  await user.click(screen.getByRole('button', { name: 'Frage 1, 1:1 Altfrage' }));
+  await screen.findByText('Mögliches Duplikat in B/2', {}, { timeout: 5000 });
+
+  // Export and verify checklist, copy buttons, and persistent checkbox state.
+  await screen.findByText('Gespeichert', { exact: true }, { timeout: 4000 });
+  const exportBtn = screen.getAllByRole('button', { name: 'Prüfen & exportieren' }).at(-1)!;
+  await waitFor(() => expect((exportBtn as HTMLButtonElement).disabled).toBe(false));
+  await user.click(exportBtn);
+  const exportDialog = within(await screen.findByRole('dialog', { name: 'Für OpenMultipleChoice exportieren' }));
+  await user.click(exportDialog.getByRole('button', { name: 'Inhalte prüfen & Datei vorbereiten' }));
+  await exportDialog.findByText('1 bestehende OMC-Frage (keine neuen Fragen)');
+  expect(exportDialog.getByText('A/1, B/2')).toBeTruthy();
+  expect(exportDialog.getByRole('link', { name: 'https://omc.example.org/questions/987' })).toBeTruthy();
+
+  await user.click(exportDialog.getByRole('button', { name: 'Liste kopieren' }));
+  expect(writeClipboard).toHaveBeenLastCalledWith('- [A/1, B/2] https://omc.example.org/questions/987 — Pharmako 2024');
+  await user.click(exportDialog.getByRole('button', { name: 'IDs kopieren' }));
+  expect(writeClipboard).toHaveBeenLastCalledWith('987');
+
+  const checkBox = exportDialog.getByRole('checkbox', { name: 'A/1, B/2 (OMC #987) als erledigt abhaken' }) as HTMLInputElement;
+  await user.click(checkBox);
+  expect(checkBox.checked).toBe(true);
+  expect(JSON.parse(localStorage.getItem(`examsync:export-omc-checked:${created.exam.id}:all`)!)).toEqual([
+    'https://omc.example.org/questions/987',
+  ]);
+}, 25000);
+
+it('opens a shared position, previews pasted answers and counts only active variants',async()=>{
+ const {exam,editPath}=(await server.inject({method:'POST',url:'/api/exams',payload:{name:'Varianten',questionCount:40,versions:['A','B','C','D']}})).json();
+ window.history.replaceState(null,'',editPath.replace('#','?v=B&q=17#'));
+ const user=userEvent.setup();
+ render(<StrictMode><App/></StrictMode>);
+ const open=await screen.findByRole('button',{name:'Frage 17 bearbeiten'});
+ await waitFor(()=>expect((open as HTMLButtonElement).disabled).toBe(false));
+ await user.click(open);
+ const field=await screen.findByRole('textbox',{name:'Fragentext'});
+ field.focus();
+ await user.paste('Welche Farbe?\nA. Rot\nB. Grün\nC. Blau');
+ await screen.findByRole('dialog',{name:'Frage aufteilen'});
+ expect(field.textContent).toBe('');
+ await user.click(screen.getByRole('button',{name:'Aufteilen'}));
+ await waitFor(()=>expect(editor('Antwort B – Text').getText()).toBe('Grün'));
+ await user.click(screen.getByRole('button',{name:'Versionen abgleichen'}));
+ const modal=within(await screen.findByRole('dialog',{name:'Versionen abgleichen'}));
+ await modal.findByText('Welche Farbe?');
+ expect(modal.queryByRole('columnheader',{name:'D'})).toBeNull();
+ await user.click(modal.getByRole('button',{name:'B/17'}));
+ expect(window.location.pathname).toBe('/exam/'+exam.id);
+ expect(window.location.search).toBe('?v=B&q=17');
+ expect(window.location.hash).toBe('#'+editPath.split('#')[1]);
 },20000);

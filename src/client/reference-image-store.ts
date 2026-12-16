@@ -1,4 +1,5 @@
 export interface ReferenceImageRecord {
+  temporary?:boolean;
   key: string;
   blob: Blob;
   name: string;
@@ -33,6 +34,7 @@ export function referenceImageKey(examId: string, version: string, number: numbe
 }
 
 export async function getReferenceImage(key: string): Promise<ReferenceImageRecord | null> {
+  if(memoryFallback.has(key))return memoryFallback.get(key)!;
   const db = await openDb();
   if (!db) return memoryFallback.get(key) ?? null;
   return new Promise(resolve => {
@@ -52,18 +54,19 @@ export async function getReferenceImage(key: string): Promise<ReferenceImageReco
 
 export async function putReferenceImage(key: string, blob: Blob, name: string): Promise<ReferenceImageRecord> {
   const record: ReferenceImageRecord = { key, blob, name, updatedAt: Date.now() };
-  memoryFallback.set(key, record);
+  const fallback={...record,temporary:true};
+  memoryFallback.set(key, fallback);
   const db = await openDb();
-  if (!db) return record;
+  if (!db) return fallback;
   return new Promise(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(record);
-      tx.oncomplete = () => { db.close(); resolve(record); };
-      tx.onerror = () => { db.close(); resolve(record); };
+      tx.oncomplete = () => { db.close();if(memoryFallback.get(key)===fallback)memoryFallback.delete(key); resolve(record); };
+      tx.onabort = tx.onerror = () => { db.close(); resolve(fallback); };
     } catch {
       db.close();
-      resolve(record);
+      resolve(fallback);
     }
   });
 }

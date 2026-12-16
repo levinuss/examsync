@@ -31,7 +31,7 @@ describe('authenticated live collaboration',()=>{
     const created=response.json();
     const token=created.editPath.split('#')[1] as string;
     const meta=await app.inject({url:`/api/exams/${created.exam.id}`,headers:{authorization:`Bearer ${token}`}});
-    return {id:created.exam.id as string,token,generation:meta.json().generation as string};
+    return {cookie:response.headers['set-cookie']!.toString().split(';')[0]!,id:created.exam.id as string,token,generation:meta.json().generation as string};
   }
   function client(name:string,token:string,doc=new Y.Doc()) {
     const socket=new HocuspocusProviderWebsocket({url,autoConnect:false,WebSocketPolyfill:LocalSocket});
@@ -48,6 +48,19 @@ describe('authenticated live collaboration',()=>{
     const saved=until<number>(done=>c.provider.on('stateless',({payload}:{payload:string})=>{const msg=JSON.parse(payload);if(msg.type==='persisted' && msg.requestId===requestId)done(msg.revision);}));
     c.provider.sendStateless(JSON.stringify({type:'persist',requestId}));return saved;
   }
+  it('disconnects existing editors when the organizer rotates the link',async()=>{
+    const e=await exam(),c=client(documentName(e.id,e.generation),e.token);
+    await connect(c);
+    c.doc.getText('test').insert(0,'retained');await persist(c);
+    const closed=until<void>(done=>c.provider.on('disconnect',()=>done()));
+    const response=await app.inject({method:'POST',url:'/api/exams/'+e.id+'/manage',headers:{authorization:'Bearer '+e.token,cookie:e.cookie},payload:{action:'rotate',revision:0}});
+    expect(response.statusCode).toBe(200);
+    await closed;c.socket.disconnect();
+    const token=response.json().editPath.split('#')[1];
+    const meta=await app.inject({url:'/api/exams/'+e.id,headers:{authorization:'Bearer '+token}});
+    const fresh=client(documentName(e.id,meta.json().generation),token);
+    await connect(fresh);expect(fresh.doc.getText('test').toString()).toBe('retained');
+  });
   it('merges concurrent text, acknowledges committed inserts and deletes, and reloads binary state',async()=>{
     const e=await exam(),name=documentName(e.id,e.generation);
     const a=client(name,e.token),b=client(name,e.token);await Promise.all([connect(a),connect(b)]);

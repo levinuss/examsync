@@ -1,0 +1,1 @@
+CREATE INDEX `snapshots_exam_created` ON `snapshots` (`exam_id`,`created_at`);

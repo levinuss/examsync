@@ -38,6 +38,48 @@ for (const dialect of ['sqlite','postgres'] as const) {
       return response.json() as {exam:{id:string};editPath:string};
     }
     const auth = (path:string) => ({authorization:`Bearer ${path.split('#')[1]}`});
+    it('restricts management to the creator, restores project content and retires old credentials',async()=>{
+      const creation=await app.inject({method:'POST',url:'/api/exams',payload:{name:'Demo',versions:['A','B'],questionCount:40}});
+      const {exam,editPath}=creation.json(),url='/api/exams/'+exam.id;
+      const guest=auth(editPath),owner={...guest,cookie:creation.headers['set-cookie']!.toString().split(';')[0]!};
+      const meta=async()=> (await app.inject({url,headers:owner})).json();
+      const post=(path:string,payload:object,headers=owner)=>app.inject({method:'POST',url:url+path,headers,payload});
+      expect((await meta()).organizer).toBe(true);
+      expect((await app.inject({url,headers:guest})).json().organizer).toBe(false);
+      expect((await app.inject({method:'POST',url:url+'/manage',headers:guest,payload:{action:'rotate',revision:0}})).statusCode).toBe(404);
+      const old=(await meta()).generation;
+      const a=(await post('/positions',{version:'A',number:1})).json().questionId;
+      const q=(await meta()).questions[0];
+      const doc=new Y.Doc(),p=new Y.XmlElement('paragraph'),t=new Y.XmlText();
+      t.insert(0,'Testfrage');p.insert(0,[t]);doc.getXmlFragment(fragmentName('question',a,'text')).insert(0,[p]);
+      const store=new WorkbookStore(db);
+      await store.saveDocument(exam.id,old,Y.encodeStateAsUpdate(doc));doc.destroy();
+      const review=(await post('/export',{preview:true,version:'A'})).json();
+      expect(review.count).toBe(1);expect(review.archive).toBeNull();expect(review.missing).toHaveLength(39);
+      expect((await post('/export',{preview:true})).json().missing).toEqual([]);
+      expect((await post('/manage',{action:'snapshot',revision:1})).statusCode).toBe(200);
+      const snapshots=(await app.inject({url:url+'/snapshots',headers:owner})).json();
+      const key=snapshots.find((s:{reason:string})=>s.reason==='Manuell').id;
+      const removal=await post('/questions/'+a+'/answers',{revision:0,operation:{kind:'remove',answerId:q.answers[2].id}});
+      expect((await meta()).questions[0].answers).toHaveLength(4);
+      expect((await post('/undo-removal',{key:removal.json().undoKey,revision:2})).statusCode).toBe(200);
+      expect((await meta()).questions[0].answers).toEqual(q.answers);
+      expect((await post('/export',{expected:review.stamp,version:'A'})).statusCode).toBe(422);
+      await post('/positions',{version:'B',number:2});
+      expect((await post('/manage',{action:'restore',revision:4,key})).statusCode).toBe(200);
+      expect((await meta()).questions).toHaveLength(1);
+      expect((await meta()).generation).not.toEqual(old);
+      await expect(store.saveDocument(exam.id,old,new Uint8Array())).rejects.toThrow();
+      expect((await post('/manage',{action:'freeze',revision:5})).statusCode).toBe(200);
+      expect((await post('/positions',{version:'B',number:2})).statusCode).toBe(409);
+      const result=(await app.inject({method:'POST',url:url+'/export',headers:guest,payload:{version:'A'}})).json();
+      expect(result.archive.questions[0].text).toContain('Testfrage');
+      expect(result.filename).toBe('Demo-A.omcarchive.json');
+      expect((await post('/manage',{action:'resume',revision:6})).statusCode).toBe(200);
+      const rotated=await post('/manage',{action:'rotate',revision:7});
+      expect((await app.inject({url,headers:owner})).statusCode).toBe(404);
+      expect((await app.inject({url,headers:auth(rotated.json().editPath)})).statusCode).toBe(200);
+    });
     it('serves the built app and deep links while keeping unknown API routes private', async () => {
       const home=await app.inject({url:'/'});
       expect(home.statusCode).toBe(200);
@@ -273,7 +315,7 @@ for (const dialect of ['sqlite','postgres'] as const) {
     });
     it('updates exam metadata while protecting occupied question numbers and existing cases', async () => {
       const created = await app.inject({ method: 'POST', url: '/api/exams', payload: { name: 'Alt', questionCount: 10, versions: ['A'], hasCases: true } });
-      const { exam, editPath } = created.json(), headers = auth(editPath), url = `/api/exams/${exam.id}`;
+      const { exam, editPath } = created.json(), headers = {...auth(editPath),cookie:created.headers["set-cookie"]!.toString().split(";")[0]!}, url = `/api/exams/${exam.id}`;
       const opened = await app.inject({ method: 'POST', url: `${url}/positions`, headers, payload: { version: 'A', number: 6 } });
       expect(opened.statusCode).toBe(201);
       const shrinkFail = await app.inject({ method: 'PATCH', url, headers, payload: { revision: 1, name: 'Neu', questionCount: 5, hasCases: true, examAt: '2026-07-15' } });
@@ -289,6 +331,191 @@ for (const dialect of ['sqlite','postgres'] as const) {
       expect((await app.inject({method:'POST',url:'/api/exams',headers:{origin:'https://foreign.example'},payload:{}})).statusCode).toBe(403);
       for(let i=0;i<9;i++) await create();
       expect((await app.inject({method:'POST',url:'/api/exams',payload:{name:'Too many',questionCount:1,versions:['A']}})).statusCode).toBe(429);
+    });
+    it('flags 1:1 existing OMC questions, preserves drafts, enforces configured base URL, and exports deduplicated checklists', async () => {
+      const created = await create(['A', 'B']);
+      const url = `/api/exams/${created.exam.id}`, headers = auth(created.editPath);
+      const post = (suffix: string, payload: object) => app.inject({ method: 'POST', url: url + suffix, headers, payload });
+
+      // Open A/2 directly as a 1:1 Altfrage with a deck-scoped URL; verify sanitization to /questions/<id>.
+      const direct = await post('/positions', {
+        version: 'A',
+        number: 2,
+        existingOmc: { url: 'https://omc.example.org/decks/56/questions/4711?tab=1#top', note: 'Altfrage Herz' },
+      });
+      expect(direct.statusCode).toBe(201);
+      const qA2Id = direct.json().questionId as string;
+
+      // Reject opening an already-occupied slot with existingOmc, and reject deck-only / bare IDs without omcBaseUrl.
+      expect((await post('/positions', {
+        version: 'A',
+        number: 2,
+        existingOmc: { url: 'https://omc.example.org/questions/9999' },
+      })).statusCode).toBe(409);
+      expect((await post('/positions', {
+        version: 'A',
+        number: 3,
+        existingOmc: { url: 'https://omc.example.org/decks/56' },
+      })).statusCode).toBe(400);
+      expect((await post('/positions', {
+        version: 'A',
+        number: 3,
+        existingOmc: { url: '4711' },
+      })).statusCode).toBe(400);
+
+      // Reopen database/app to verify persistence of existingOmc columns.
+      await app.close(); await db.close();
+      db = dialect === 'sqlite' ? openSqlite(path) : openPostgres(pgUrl);
+      await migrate(db);
+      app = await createApp(new WorkbookStore(db), { origin: 'http://localhost:3000' });
+
+      let meta = (await app.inject({ url, headers })).json();
+      expect(meta.omcBaseUrl).toBeNull();
+      expect(meta.questions.find((q: { id: string }) => q.id === qA2Id).existingOmc).toEqual({
+        url: 'https://omc.example.org/questions/4711',
+        questionId: 4711,
+        note: 'Altfrage Herz',
+      });
+
+      // All-Altfragen export succeeds with archive: null and existingQuestions populated.
+      const onlyExisting = await post('/export', {});
+      expect(onlyExisting.statusCode).toBe(200);
+      expect(onlyExisting.json()).toMatchObject({
+        archive: null,
+        existingQuestions: [{
+          url: 'https://omc.example.org/questions/4711',
+          omcQuestionId: 4711,
+          labels: ['A/2'],
+          notes: ['Altfrage Herz'],
+        }],
+      });
+
+      // Open A/1 with real Yjs content + correct answer + case, then toggle 1:1 Altfrage on/off non-destructively.
+      const qA1Id = (await post('/positions', { version: 'A', number: 1 })).json().questionId as string;
+      meta = (await app.inject({ url, headers })).json();
+      const qA1 = meta.questions.find((q: { id: string }) => q.id === qA1Id);
+      const caseRes = await post(`/questions/${qA1Id}/case`, { revision: 0, operation: { kind: 'new', name: 'Fall' } });
+      expect(caseRes.statusCode).toBe(200);
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, await new WorkbookStore(db).loadDocument(created.exam.id, meta.generation));
+      const write = (entity: 'question' | 'answer', id: string, value: string) => {
+        const p = new Y.XmlElement('paragraph'), t = new Y.XmlText();
+        t.insert(0, value); p.insert(0, [t]);
+        doc.getXmlFragment(fragmentName(entity, id, 'text')).insert(0, [p]);
+      };
+      write('question', qA1Id, 'Neue rekonstruierte Frage');
+      write('answer', qA1.answers[0].id, 'Antwort A');
+      await new WorkbookStore(db).saveDocument(created.exam.id, meta.generation, Y.encodeStateAsUpdate(doc));
+      doc.destroy();
+      await post(`/questions/${qA1Id}/answers`, { revision: 1, operation: { kind: 'correct', answerId: qA1.answers[0].id } });
+
+      // Stale revision rejected with 409; current revision succeeds.
+      expect((await post(`/questions/${qA1Id}/omc-reference`, {
+        revision: 0,
+        url: 'https://omc.example.org/questions/1234',
+      })).statusCode).toBe(409);
+      const flagged = await post(`/questions/${qA1Id}/omc-reference`, {
+        revision: 2,
+        url: 'https://omc.example.org/decks/10/questions/1234/edit',
+        note: 'Doch alt',
+      });
+      expect(flagged.statusCode).toBe(200);
+      expect(flagged.json().existingOmc).toEqual({
+        url: 'https://omc.example.org/questions/1234',
+        questionId: 1234,
+        note: 'Doch alt',
+      });
+
+      // Un-flagging restores the preserved question text and answers into exports cleanly.
+      const unflagged = await post(`/questions/${qA1Id}/omc-reference`, { revision: 3, url: null });
+      expect(unflagged.statusCode).toBe(200);
+      expect(unflagged.json().existingOmc).toBeNull();
+      expect(unflagged.json().correctAnswerId).toBe(qA1.answers[0].id);
+
+      // Add unlinked B/3 referencing the same OMC #4711 and B/1 referencing OMC #888.
+      await post('/positions', {
+        version: 'B',
+        number: 3,
+        existingOmc: { url: 'https://omc.example.org/questions/4711', note: 'In B auch #4711' },
+      });
+      await post('/positions', {
+        version: 'B',
+        number: 1,
+        existingOmc: { url: 'https://omc.example.org/questions/888' },
+      });
+
+      // Combined export excludes Altfragen from archive.questions and deduplicates #4711 across A/2 and B/3.
+      const combined = (await post('/export', {})).json();
+      expect(combined.archive.questions).toHaveLength(1);
+      expect(combined.archive.questions[0].text).toContain('Neue rekonstruierte Frage');
+      expect(combined.existingQuestions).toEqual([
+        {
+          url: 'https://omc.example.org/questions/4711',
+          omcQuestionId: 4711,
+          labels: ['A/2', 'B/3'],
+          notes: ['Altfrage Herz', 'In B auch #4711'],
+        },
+        {
+          url: 'https://omc.example.org/questions/888',
+          omcQuestionId: 888,
+          labels: ['B/1'],
+          notes: [],
+        },
+      ]);
+
+      // Version B export scopes checklist strictly to Version B in workbook order.
+      const versionB = (await post('/export', { version: 'B' })).json();
+      expect(versionB.archive).toBeNull();
+      expect(versionB.existingQuestions).toEqual([
+        { url: 'https://omc.example.org/questions/888', omcQuestionId: 888, labels: ['B/1'], notes: [] },
+        { url: 'https://omc.example.org/questions/4711', omcQuestionId: 4711, labels: ['B/3'], notes: ['In B auch #4711'] },
+      ]);
+
+      // VersionLinks preview includes existingOmc and invalidates fingerprint if existingOmc changes.
+      const preview = await post('/links/preview', { position: { version: 'A', number: 3 }, source: { version: 'B', number: 1 } });
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json().candidate.existingOmc).toEqual({
+        url: 'https://omc.example.org/questions/888',
+        questionId: 888,
+        note: null,
+      });
+      const b1Id = (await app.inject({ url, headers })).json().placements.find((p: { version: string; number: number }) => p.version === 'B' && p.number === 1).questionId;
+      await post(`/questions/${b1Id}/omc-reference`, { revision: 0, url: 'https://omc.example.org/questions/889' });
+      expect((await post('/links', {
+        kind: 'link',
+        position: { version: 'A', number: 3 },
+        source: { version: 'B', number: 1 },
+        fingerprint: preview.json().fingerprint,
+      })).statusCode).toBe(409);
+
+      // Configured OMC_BASE_URL exposes omcBaseUrl, allows bare IDs, and rejects foreign origins.
+      const configuredApp = await createApp(new WorkbookStore(db), { omcBaseUrl: 'https://omc.example.org/' });
+      try {
+        const cfgMeta = (await configuredApp.inject({ url, headers })).json();
+        expect(cfgMeta.omcBaseUrl).toBe('https://omc.example.org');
+        const bareOk = await configuredApp.inject({
+          method: 'POST',
+          url: `${url}/positions`,
+          headers,
+          payload: { version: 'A', number: 4, existingOmc: { url: '5501' } },
+        });
+        expect(bareOk.statusCode).toBe(201);
+        const foreignRejected = await configuredApp.inject({
+          method: 'POST',
+          url: `${url}/positions`,
+          headers,
+          payload: { version: 'A', number: 5, existingOmc: { url: 'https://evil.example.org/questions/5501' } },
+        });
+        expect(foreignRejected.statusCode).toBe(400);
+        const afterBare = (await configuredApp.inject({ url, headers })).json();
+        expect(afterBare.questions.find((q: { id: string }) => q.id === bareOk.json().questionId).existingOmc).toEqual({
+          url: 'https://omc.example.org/questions/5501',
+          questionId: 5501,
+          note: null,
+        });
+      } finally {
+        await configuredApp.close();
+      }
     });
   });
 }

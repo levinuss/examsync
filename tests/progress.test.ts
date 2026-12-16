@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { questionProgress } from '../src/client/progress.js';
+import { isQuestionHandled, questionProgress } from '../src/client/progress.js';
 import { fragmentName } from '../src/domain/exam.js';
 import type { QuestionRecord } from '../src/storage/workbook.js';
 const questionId='550e8400-e29b-41d4-a716-446655440000';
@@ -57,5 +57,24 @@ it('treats questions expecting an image as started until an image is uploaded', 
   expect(questionProgress(doc, question)).toBe('started');
   question.images = [{ id: '550e8400-e29b-41d4-a716-446655440099', mimeType: 'image/png', sizeBytes: 123 }];
   expect(questionProgress(doc, question)).toBe('complete');
+  doc.destroy();
+});
+
+it('treats questions flagged as 1:1 existing OMC questions as handled with state existing', () => {
+  const doc = new Y.Doc();
+  const baseQuestion: QuestionRecord = {
+    id: questionId,
+    type: 'mc',
+    revision: 0,
+    correctAnswerId: null,
+    expectsImage: true,
+    existingOmc: { url: 'https://omc.example.org/questions/42', questionId: 42, note: 'Altfrage' },
+    answers: [a, b, c, d, e].map((id, order) => ({ id, order })),
+  };
+  expect(questionProgress(doc, baseQuestion)).toBe('existing');
+  expect(isQuestionHandled('existing')).toBe(true);
+  expect(isQuestionHandled('complete')).toBe(true);
+  expect(isQuestionHandled('started')).toBe(false);
+  expect(isQuestionHandled('empty')).toBe(false);
   doc.destroy();
 });

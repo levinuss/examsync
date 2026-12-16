@@ -37,7 +37,7 @@ Tailscale network). Refresh existing tabs to load the latest build.
 - Archive reference validation, supported formatting and sanitization.
 
 These are DOM and integration checks, not a substitute for visual/phone review.
-PostgreSQL execution remains pending a test database. Capacity is not yet measured.
+The workflow suite also runs on PostgreSQL 17. The local capacity simulation does not cover browser rendering or mobile networks.
 
 ## Scope and remaining work
 
@@ -47,6 +47,5 @@ Empty questions never appear in an export; meaningful partial questions can stil
 included with warnings. Versioned exams offer either all versions combined or one
 version in question-number order; unversioned exams do not show a redundant choice.
 
-Full-project snapshots/backup/restore, retained-media
-cleanup and capacity verification remain. Images and shared-case export need manual
+Test snapshot restore and link replacement with two browsers. Independent disaster recovery backups and retained-media cleanup remain operational work. Images and shared-case export need manual
 OMC verification, along with real-phone upload and keyboard checks.
