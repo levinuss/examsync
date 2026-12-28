@@ -1,8 +1,26 @@
 {
   "name": "examsync",
   "version": "0.1.0",
+  "description": "Collaborative exam reconstruction workbook with OpenMultipleChoice export",
+  "license": "MIT",
   "private": true,
   "type": "module",
+  "homepage": "https://github.com/levinuss/examsync#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/levinuss/examsync.git"
+  },
+  "bugs": {
+    "url": "https://github.com/levinuss/examsync/issues"
+  },
+  "keywords": [
+    "examsync",
+    "openmultiplechoice",
+    "exam-reconstruction",
+    "collaborative-editor",
+    "yjs",
+    "hocuspocus"
+  ],
   "engines": {
     "node": ">=22.16"
   },

@@ -15,7 +15,9 @@ services:
       retries: 10
 
   app:
-    build: .
+    image: ghcr.io/levinuss/examsync:latest
+    # Uncomment to build locally instead of pulling from GHCR:
+    # build: .
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
