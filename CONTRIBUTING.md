@@ -36,3 +36,16 @@ ExamSync uses a feature-branch and pull-request workflow. Direct pushes to `main
    - Summarize **why** the change is needed and what changed.
    - Note how you verified the change (automated tests, manual checks, or screenshots for UI changes).
    - Wait for CI checks (`Typecheck, build & test` and `Docker`) to pass before merging.
+
+## Releasing
+
+Container images are published to `ghcr.io/levinuss/examsync` only when a `v*` version tag is pushed:
+
+```sh
+git checkout main
+git pull --ff-only
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Stable semver tags (e.g. `v0.1.0`) publish multi-arch (`linux/amd64`, `linux/arm64`) images tagged with the version (`0.1.0`, `0.1`, `0`) and update `latest`. Pre-release tags (e.g. `v0.2.0-rc.1`) publish their version tag without moving `latest`.
