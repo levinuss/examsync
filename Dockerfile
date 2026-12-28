@@ -13,6 +13,10 @@ FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 
+LABEL org.opencontainers.image.source="https://github.com/levinuss/examsync" \
+      org.opencontainers.image.description="Collaborative exam reconstruction workbook with OpenMultipleChoice export" \
+      org.opencontainers.image.licenses="MIT"
+
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force
 
